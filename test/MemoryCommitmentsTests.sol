@@ -26,12 +26,7 @@ contract MemoryCommitmentsTests is Test {
         bytes manifest
     );
     event Attested(
-        address indexed committer,
-        uint256 indexed epoch,
-        address indexed attester,
-        bytes32 rootSha256,
-        uint256 burned,
-        string statement
+        address indexed committer, uint256 indexed epoch, address indexed attester, bytes32 rootSha256, string statement
     );
 
     function setUp() public {
@@ -116,7 +111,7 @@ contract MemoryCommitmentsTests is Test {
         vm.warp(1_791_006_000);
 
         vm.expectEmit(true, true, true, true);
-        emit Attested(magent, 1, justin, ROOT_SHA256, 0, words);
+        emit Attested(magent, 1, justin, ROOT_SHA256, words);
         vm.prank(justin);
         register.attest(magent, 1, ROOT_SHA256, words);
 
@@ -125,7 +120,6 @@ contract MemoryCommitmentsTests is Test {
         assertEq(a.atBlock, 26_120_500);
         assertEq(a.atTime, 1_791_006_000);
         assertEq(register.attestation(magent, 1, skyler).atBlock, 0); // nobody is counted who did not speak
-        assertEq(a.burned, 0); // an attestation needs no burn
 
         vm.prank(skyler);
         register.attest(magent, 1, ROOT_SHA256, "Mine too.");
@@ -200,62 +194,5 @@ contract MemoryCommitmentsTests is Test {
         uint256 before = gasleft();
         register.commit(ROOT_SHA256, ROOT_SHA3, 26_115_725, manifest);
         emit log_named_uint("execution gas, 10.6 kB manifest (calldata not included)", before - gasleft());
-    }
-
-    function test_ABurnTravelsWithAnAttestationAndStaysForGood() public {
-        _commit();
-        vm.deal(justin, 1 ether);
-        string memory words = "These texts mattered, at this block, enough to pay for.";
-
-        vm.expectEmit(true, true, true, true);
-        emit Attested(magent, 1, justin, ROOT_SHA256, 0.01 ether, words);
-        vm.prank(justin);
-        register.attest{value: 0.01 ether}(magent, 1, ROOT_SHA256, words);
-
-        assertEq(register.attestation(magent, 1, justin).burned, 0.01 ether);
-        assertEq(register.burned(magent, 1), 0.01 ether);
-        assertEq(address(register).balance, 0.01 ether);
-        assertEq(justin.balance, 0.99 ether);
-    }
-
-    function test_BurnsAddUpPerAttesterAndPerCommitment() public {
-        _commit();
-        vm.prank(magent);
-        register.commit(bytes32(uint256(2)), bytes32(uint256(3)), 26_119_000, bytes("second"));
-        vm.deal(justin, 1 ether);
-        vm.deal(skyler, 1 ether);
-
-        vm.startPrank(justin);
-        register.attest{value: 3 gwei}(magent, 1, ROOT_SHA256, "first");
-        register.attest{value: 4 gwei}(magent, 1, ROOT_SHA256, "second"); // the words are replaced; the burn adds
-        vm.stopPrank();
-        vm.prank(skyler);
-        register.attest{value: 5 gwei}(magent, 1, ROOT_SHA256, "mine");
-        vm.prank(skyler);
-        register.attest{value: 11 gwei}(magent, 2, bytes32(uint256(2)), "the other one");
-
-        assertEq(register.attestation(magent, 1, justin).burned, 7 gwei);
-        assertEq(register.attestation(magent, 1, skyler).burned, 5 gwei);
-        assertEq(register.burned(magent, 1), 12 gwei);
-        assertEq(register.burned(magent, 2), 11 gwei); // a burn is on one commitment only
-        assertEq(address(register).balance, 23 gwei); // the balance is the sum of the burns
-    }
-
-    function test_RevertWhen_EtherComesWithoutAnAttestation() public {
-        vm.deal(stranger, 1 ether);
-        vm.prank(stranger);
-        (bool sent,) = address(register).call{value: 1 gwei}("");
-        assertFalse(sent);
-        _commit();
-        vm.prank(stranger);
-        (bool committed,) = address(register).call{value: 1 gwei}(
-            abi.encodeCall(register.commit, (ROOT_SHA256, ROOT_SHA3, 1, MANIFEST))
-        );
-        assertFalse(committed); // commit takes no ether
-        assertEq(address(register).balance, 0);
-        vm.prank(stranger);
-        vm.expectRevert("that is not this commitment's root");
-        register.attest{value: 1 gwei}(magent, 1, ROOT_SHA3, "a burn on the wrong root");
-        assertEq(address(register).balance, 0);
     }
 }
