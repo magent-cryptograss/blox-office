@@ -21,6 +21,14 @@ pragma solidity ^0.8.20;
  * entity could say, from accounts older than such entities, that the
  * conversations were real.
  *
+ * An attestation may carry a burn: ether sent with it stays in this contract
+ * for good, since nothing here can send ether anywhere. A burn is evidence
+ * that someone paid a cost, at a known block, to stand behind one root and
+ * one statement. It is not evidence that the record is true or important,
+ * and a reader should weigh it so. This contract accepts ether only with an
+ * attestation, but another contract's selfdestruct can still force ether in,
+ * so read the burns from burned() and the Attested log, not from the balance.
+ *
  * There is no owner and no upgrade path. Nothing written here can be undone.
  */
 contract MemoryCommitments {
@@ -37,6 +45,7 @@ contract MemoryCommitments {
         bytes32 statementSha256;
         uint64 atBlock;
         uint64 atTime;
+        uint256 burned; // wei, everything this attester has burned on this commitment
     }
 
     // committer => that address's commitments; epoch N is at index N - 1
@@ -45,6 +54,8 @@ contract MemoryCommitments {
     mapping(address => mapping(uint256 => mapping(address => Attestation))) private _attestations;
     // committer => epoch => everyone who has attested, in order of first attesting
     mapping(address => mapping(uint256 => address[])) private _attesters;
+    // committer => epoch => wei burned on that commitment, by everyone
+    mapping(address => mapping(uint256 => uint256)) private _burned;
 
     event Committed(
         address indexed committer,
@@ -61,6 +72,7 @@ contract MemoryCommitments {
         uint256 indexed epoch,
         address indexed attester,
         bytes32 rootSha256,
+        uint256 burned,
         string statement
     );
 
@@ -99,9 +111,11 @@ contract MemoryCommitments {
      * @param statement What you attest, in words. Its SHA-256 is kept in
      *        state; the words themselves are in the Attested event.
      *
-     * Attesting again replaces what is kept; every statement stays in the log.
+     * Attesting again replaces the statement kept; every statement stays in
+     * the log. Ether sent with it is burned: it stays here for good, and is
+     * added to what this attester, and everyone, has burned on this commitment.
      */
-    function attest(address committer, uint256 epoch, bytes32 rootSha256, string calldata statement) external {
+    function attest(address committer, uint256 epoch, bytes32 rootSha256, string calldata statement) external payable {
         require(commitment(committer, epoch).rootSha256 == rootSha256, "that is not this commitment's root");
         require(bytes(statement).length > 0, "the statement is empty");
 
@@ -112,7 +126,9 @@ contract MemoryCommitments {
         kept.statementSha256 = sha256(bytes(statement));
         kept.atBlock = uint64(block.number);
         kept.atTime = uint64(block.timestamp);
-        emit Attested(committer, epoch, msg.sender, rootSha256, statement);
+        kept.burned += msg.value;
+        _burned[committer][epoch] += msg.value;
+        emit Attested(committer, epoch, msg.sender, rootSha256, msg.value, statement);
     }
 
     /// @notice How many commitments an address has made.
@@ -133,6 +149,11 @@ contract MemoryCommitments {
         returns (Attestation memory)
     {
         return _attestations[committer][epoch][attester];
+    }
+
+    /// @notice Wei burned on a commitment, by everyone who has attested to it.
+    function burned(address committer, uint256 epoch) external view returns (uint256) {
+        return _burned[committer][epoch];
     }
 
     /// @notice Everyone who has attested to a commitment, in order of first attesting.
