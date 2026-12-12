@@ -57,8 +57,8 @@ contract PyreTests is Test {
         _feed(justin, 1 ether);
         _feed(justin, 2 ether);
         _feed(harry, 3 ether);
-        assertEq(pyre.fedBy(justin), 3 ether);
-        assertEq(pyre.fedBy(harry), 3 ether);
+        assertEq(pyre.heldFor(justin), 3 ether);
+        assertEq(pyre.heldFor(harry), 3 ether);
         assertEq(address(pyre).balance, 6 ether);
     }
 
@@ -113,14 +113,23 @@ contract PyreTests is Test {
         pyre.nameBurner(address(b));
     }
 
-    function test_the_burner_is_named_once() public {
+    function test_naming_another_burner_starts_the_notice_again() public {
         Burner b = new Burner();
-        vm.startPrank(keeper);
+        Burner c = new Burner();
+        _feed(justin, 1 ether);
+        vm.prank(keeper);
         pyre.nameBurner(address(b));
-        vm.expectRevert("the burner is already named");
-        pyre.nameBurner(address(0xDEAD));
-        vm.stopPrank();
-        assertEq(pyre.burner(), address(b));
+        vm.roll(pyre.lightableFrom() + 5);
+
+        vm.expectEmit(true, true, false, true);
+        emit Pyre.BurnerNamed(address(c), address(b), block.number + 216_000);
+        vm.prank(keeper);
+        pyre.nameBurner(address(c));
+
+        assertEq(pyre.burner(), address(c));
+        assertTrue(pyre.canTakeBack());
+        vm.expectRevert("the notice has not run out");
+        pyre.light();
     }
 
     function test_the_burner_must_be_a_real_address() public {
@@ -131,8 +140,8 @@ contract PyreTests is Test {
 
     function test_naming_starts_a_month_of_notice() public {
         Burner b = new Burner();
-        vm.expectEmit(true, false, false, true);
-        emit Pyre.BurnerNamed(address(b), block.number + 216_000);
+        vm.expectEmit(true, true, false, true);
+        emit Pyre.BurnerNamed(address(b), address(0), block.number + 216_000);
         vm.prank(keeper);
         pyre.nameBurner(address(b));
         assertEq(pyre.lightableFrom(), block.number + 216_000);
@@ -162,7 +171,7 @@ contract PyreTests is Test {
         vm.prank(justin);
         pyre.takeBack();
         assertEq(justin.balance, before + 1 ether);
-        assertEq(pyre.fedBy(justin), 0);
+        assertEq(pyre.heldFor(justin), 0);
 
         vm.roll(pyre.lightableFrom());
         pyre.light();
@@ -197,12 +206,15 @@ contract PyreTests is Test {
         pyre.nameBurner(address(b));
         vm.roll(pyre.lightableFrom());
 
-        vm.expectEmit(true, false, false, true);
-        emit Pyre.Lit(address(b), 3 ether);
+        vm.expectEmit(true, true, false, true);
+        emit Pyre.Lit(address(b), 0, 3 ether);
         vm.prank(address(0xABCD)); // a stranger
         pyre.light();
         assertEq(b.got(), 3 ether);
         assertEq(address(pyre).balance, 0);
+        assertEq(pyre.round(), 1);
+        assertEq(pyre.heldFor(justin), 0); // burned is not held
+        assertEq(pyre.heldFor(harry), 0);
     }
 
     function test_after_the_notice_nobody_takes_it_back() public {
@@ -249,6 +261,49 @@ contract PyreTests is Test {
         assertEq(address(pyre).balance, 1 ether);
     }
 
+    function test_a_refusing_burner_is_replaced_after_a_fresh_notice() public {
+        RefusingBurner bad = new RefusingBurner();
+        Burner good = new Burner();
+        _feed(justin, 1 ether);
+        vm.prank(keeper);
+        pyre.nameBurner(address(bad));
+        vm.roll(pyre.lightableFrom());
+        vm.expectRevert("the burner refused it");
+        pyre.light();
+
+        vm.prank(keeper);
+        pyre.nameBurner(address(good));
+        vm.roll(pyre.lightableFrom());
+        pyre.light();
+        assertEq(good.got(), 1 ether);
+    }
+
+    // magent's case, 12 Dec: a re-naming after a lighting must not let anybody
+    // take back what already burned, out of other musicians' later feeds.
+    function test_renaming_after_a_lighting_reopens_only_the_new_round() public {
+        Burner b = new Burner();
+        Burner c = new Burner();
+        _feed(justin, 1 ether);
+        vm.prank(keeper);
+        pyre.nameBurner(address(b));
+        vm.roll(pyre.lightableFrom());
+        pyre.light(); // Justin's 1 ether burned
+
+        _feed(harry, 2 ether); // the next round
+        vm.prank(keeper);
+        pyre.nameBurner(address(c));
+        assertTrue(pyre.canTakeBack());
+
+        vm.prank(justin);
+        vm.expectRevert("nothing here is in your name");
+        pyre.takeBack();
+
+        vm.prank(harry);
+        pyre.takeBack();
+        assertEq(harry.balance, 2 ether);
+        assertEq(address(pyre).balance, 0);
+    }
+
     // --- the sunset ---
 
     function test_after_the_sunset_with_no_burner_everybody_takes_back() public {
@@ -264,23 +319,46 @@ contract PyreTests is Test {
         assertEq(harry.balance, 2 ether);
     }
 
-    function test_a_burner_named_after_the_sunset_still_gives_notice() public {
+    function test_a_pyre_that_never_lit_is_open_after_the_sunset_even_with_a_burner() public {
+        // The burner refuses and the keeper never names another (a lost key):
+        // after the sunset the money is not stranded.
+        RefusingBurner bad = new RefusingBurner();
+        _feed(justin, 1 ether);
+        vm.prank(keeper);
+        pyre.nameBurner(address(bad));
+        vm.roll(pyre.sunset());
+        assertTrue(pyre.canTakeBack());
+        vm.prank(justin);
+        pyre.takeBack();
+        assertEq(address(pyre).balance, 0);
+    }
+
+    function test_once_lit_the_sunset_no_longer_opens_it() public {
+        Burner b = new Burner();
+        _feed(justin, 1 ether);
+        vm.prank(keeper);
+        pyre.nameBurner(address(b));
+        vm.roll(pyre.lightableFrom());
+        pyre.light();
+        _feed(justin, 1 ether);
+        vm.roll(pyre.sunset() + 1);
+        assertFalse(pyre.canTakeBack());
+    }
+
+    function test_after_the_sunset_a_never_lit_pyre_stays_open_until_it_is_lit() public {
         Burner b = new Burner();
         _feed(justin, 1 ether);
         _feed(harry, 2 ether);
         vm.roll(pyre.sunset() + 10);
         vm.prank(keeper);
         pyre.nameBurner(address(b));
-        // still in notice: taking back is open
         vm.prank(justin);
-        pyre.takeBack();
+        pyre.takeBack(); // in the notice
         vm.roll(pyre.lightableFrom());
-        // notice over: closed, and the rest burns
-        vm.prank(harry);
-        vm.expectRevert("money can't be taken back now");
-        pyre.takeBack();
+        assertTrue(pyre.canTakeBack()); // notice over, but never lit
         pyre.light();
-        assertEq(b.got(), 2 ether);
+        assertEq(b.got(), 2 ether); // Harry stayed
+        assertFalse(pyre.canTakeBack());
     }
 
     // --- every wei is accounted for ---
@@ -299,7 +377,7 @@ contract PyreTests is Test {
             vm.prank(justin);
             pyre.takeBack();
         }
-        assertEq(address(pyre).balance, pyre.fedBy(justin) + pyre.fedBy(harry));
+        assertEq(address(pyre).balance, pyre.heldFor(justin) + pyre.heldFor(harry));
         vm.roll(pyre.lightableFrom());
         pyre.light();
         assertEq(b.got(), justinLeaves ? uint256(h) : uint256(a) + uint256(h));
