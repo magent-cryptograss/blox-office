@@ -55,4 +55,4 @@ export function scanned(text) {
 }
 
 // How a person tells one receipt from another: print this on the outside too.
-export const ending = (address) => getAddress(address).slice(-6);
+export const ending = (address) => getAddress(address).slice(-6).toUpperCase();
