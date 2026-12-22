@@ -51,7 +51,12 @@ const looking = async (text) => {
   p.on('pageerror', (e) => errors.push(String(e)));
   return p;
 };
-const test = async (name, f) => { await api('reset', {}); await f(await phone(), await phone()); n++; console.log('ok  ' + name); };
+// PART=2/3 runs every third test, from the second. Each part needs a server of
+// its own, because every test starts by putting the whole table back.
+const [part, parts] = (process.env.PART || '1/1').split('/').map(Number);
+let turn = 0;
+const test = async (name, f) => {
+  if (turn++ % parts !== part - 1) return; await api('reset', {}); await f(await phone(), await phone()); n++; console.log('ok  ' + name); };
 
 await test('sold to a wallet first: the table is told before any money moves', async (fan, table) => {
   await go(fan, 'wallet'); await fan.click('#buy'); await see(fan, 'Its holder, read from the chain');
@@ -172,7 +177,7 @@ await test('a wrong code, a bent signature and a cheating wallet are refused', a
 });
 
 const p = await phone(); await api('reset', {});
-await go(p, ''); await see(p, 'Chartifact'); await shot(p, 'home');
+await go(p, ''); await see(p, 'Hear Harry step out'); await shot(p, 'home');
 assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 assert.deepEqual(errors, []);
 await browser.close();

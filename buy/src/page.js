@@ -54,52 +54,72 @@ const drawer = {
 };
 localStorage.removeItem('drawer'); // the first version kept codes here
 
+// How loud August is, start to finish, measured from the recording itself. The
+// lit part is the third and fourth A parts, as Rabbithole's timeline has them.
+const WAVE = [15,25,30,25,52,58,66,72,58,72,78,67,80,84,88,78,75,85,87,99,72,74,59,80,70,60,76,65,73,81,96,89,68,74,79,74,69,76,71,68,64,59,72,79,86,82,82,77,80,62,66,74,76,96,90,87,95,100,100,81,100,77,87,67,91,95,72,77,67,73,61,70,92,87,80,87,97,92,94,87,87,93,100,95,99,87,29,10,1,0];
+const LONG = 179.16, FROM = 49.25, TO = 76.55, CLIP = 48.25;
+const at = (i) => +((i + 0.5) * LONG / WAVE.length).toFixed(2);
+
+function listen() {
+  const clip = $('clip'), play = $('play'), bars = [...document.querySelectorAll('.bars i')];
+  const show = () => {
+    const on = !clip.paused && !clip.ended, now = CLIP + clip.currentTime;
+    play.setAttribute('aria-pressed', on);
+    play.querySelector('span').textContent = on ? 'Stop' : 'Hear Harry step out';
+    play.querySelector('path').setAttribute('d', on ? 'M6 5h12v14H6z' : 'M7 4l14 8-14 8z');
+    for (const b of bars) b.classList.toggle('past', on && b.className.includes('his') && b.dataset.at <= now);
+  };
+  play.onclick = () => {
+    if (!clip.paused) { clip.pause(); clip.currentTime = 0; return; }
+    clip.play().catch(() => { play.querySelector('span').textContent = "Couldn't play it. Try again"; });
+  };
+  for (const e of ['play', 'pause', 'ended', 'timeupdate']) clip.addEventListener(e, show);
+}
+
 const views = {
+  // The poster's QR code lands here, so what the poster sells comes first.
   async ''() {
     const { charts: [c] } = await state();
-    return { html: `
-      <h1>The merch table</h1>
-      <p class="soft">Justin Holmes at Dee's Country Cocktail Lounge<br>Monday, February 1, 2027</p>
-      <div class="item"><div class="row"><b>T-shirt</b><span class="price">price not set</span></div><p class="small soft">Buy it at the table. Sizes and design to come.</p></div>
-      <div class="item"><div class="row"><b>Ticket stub</b><span class="price">price not set</span></div><p class="small soft">A paper stub from tonight. Scan its code any time to claim the matching token.</p></div>
-      <div class="item"><div class="row"><b>Set stone</b><span class="price">price not set</span></div><p class="small soft">A stone struck for one set of tonight's show.</p></div>
-      <a class="item" href="#chart"><div class="row"><b>Chartifact</b>${price(c)}</div><p class="small soft">What one picker played on one recording. There is only one of each.</p><p class="small"><u>See ${esc(title(c))}</u></p></a>
-      <p class="small soft">Already have a receipt? <a href="#claim">Claim it here</a>.</p>
-      <p class="small soft">Running the table? <a href="#till">Open the table's screen</a>.</p>` };
-  },
-
-  async chart() {
-    const { charts: [c] } = await state();
     const given = c.waiting.reduce((n, w) => n + w.percent, 0);
+    const shares = [...c.waiting.map((w) => [w.name, w.percent]), ['The band', 100 - given]];
     return { html: `
-      ${back('', 'Merch table')}
+      <p class="over">4masks &middot; Tunesmith Studios, Nashville &middot; April 3, 2024</p>
       <h1>${esc(title(c))}</h1>
-      <p class="soft">From the record 4masks, cut at Tunesmith Studios in Nashville on April 3, 2024.</p>
-      <p>This is Harry's whole part on the recording. Listen for Harry out front on the <b>third and fourth A parts</b>.</p>
-      <a class="btn alt" href="${LISTEN}" target="_blank" rel="noopener">Listen in Rabbithole</a>
+      <p class="lead">Harry's whole part on this recording. There's one, and one person owns it.</p>
+      <figure class="wave">
+        <div class="bars" aria-hidden="true">${WAVE.map((h, i) => `<i class="${at(i) >= FROM && at(i) < TO ? 'his' : ''}" data-at="${at(i)}" style="height:${Math.max(3, h)}%"></i>`).join('')}</div>
+        <figcaption><button id="play" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l14 8-14 8z"/></svg><span>Hear Harry step out</span></button><span class="soft small">0:49 to 1:17</span></figcaption>
+        <audio id="clip" src="harry-august.mp3" preload="none"></audio>
+      </figure>
+      <div class="buy">
+        <div><span class="price">${c.gone ? 'Sold' : 'Price to come'}</span><span class="soft small">${c.gone ? (c.onReceipt ? "Its owner hasn't claimed it yet" : 'Somebody owns this one') : 'One of one'}</span></div>
+        ${c.gone ? '<a class="btn alt" href="#done">See its owner</a>' : '<a class="btn" href="#pay">Buy it</a>'}
+      </div>
       <h2>What you get</h2>
-      <ul>
-        <li><b>The only one.</b> There's one of these, ever.</li>
+      <ul class="plain">
+        <li><b>The only one.</b> The contract can't make another.</li>
         <li><b>Your place on the bacon graph,</b> beside Harry and the song.</li>
-        <li><b>It's yours.</b> Keep it, sell it, give it away, or bind it to yourself for good.</li>
+        <li><b>It's yours.</b> Keep it, sell it, or give it away.</li>
       </ul>
-      <p class="small soft">You're not buying rights over the music. Justin's music is Creative Commons, so anyone can listen and share.</p>
-      <h2>Where the money goes</h2>
-      <ul class="split">
-        ${c.waiting.map((w) => `<li><span>${esc(w.name)}</span><span class="soft">${w.percent}%, made up</span></li>`).join('')}
-        <li><span>The band</span><span class="soft">${100 - given}%, made up</span></li>
-        <li><span>The label's pyre</span><span class="soft">0% for now</span></li>
-      </ul>
-      <p class="small soft">The contract splits every sale on the spot. If a picker has no wallet yet, their part waits for them.</p>
-      <div class="row" style="margin-top:22px"><h3>One of one</h3>${price(c)}</div>
-      ${c.gone ? `<p>Somebody has this one${c.onReceipt ? ', on a receipt they haven\'t claimed yet' : ''}. There won't be another.</p>` : '<a class="btn" href="#pay">Buy it</a>'}` };
+      <h2>Where your money goes</h2>
+      <div class="split" aria-hidden="true">${shares.map(([, n]) => `<i style="flex:${n}"></i>`).join('')}</div>
+      <ul class="shares">${shares.map(([who, n]) => `<li><span>${esc(who)}</span><b>${n}%</b></li>`).join('')}</ul>
+      <p class="soft small">Split the moment you buy. These percents are made up for practice.</p>
+      <h2>Good to know</h2>
+      <details><summary>Do I need a crypto wallet?</summary><p>No. Pay cash or card at the table and you get a paper receipt. Claim it whenever you like. There's no deadline.</p></details>
+      <details><summary>What if I lose the receipt?</summary><p>It's like cash: whoever has the code has the chartifact, and we can't make you another.</p></details>
+      <details><summary>Do I own the music?</summary><p>No. Justin's music is Creative Commons, so anyone can listen and share. You own the one chartifact of Harry's part.</p></details>
+      <details><summary>Who's selling this?</summary><p>Justin Holmes, whose tune it is. Justin's playing tonight, so come and ask.</p></details>
+      <p class="foot soft small">T-shirts and ticket stubs are at the table. <a href="#claim">Claim a receipt</a> &middot; <a href="#till">Table's screen</a></p>`,
+      ready() { listen(); } };
   },
+  chart: () => views[''](),
 
   async pay() {
     const { charts: [c] } = await state();
     if (c.gone) return views.chart();
     return { html: `
-      ${back('chart', esc(title(c)))}
+      ${back('', esc(title(c)))}
       <h1>How do you want to pay?</h1>
       <div class="box"><h3>Cash or card, at the table</h3><p class="small soft">You don't need a wallet. You get a receipt with a code, and you can claim your chartifact whenever you like.</p><a class="btn" href="#table">Pay at the table</a></div>
       <div class="box"><h3>From my own wallet</h3><p class="small soft">Pay in ETH. It lands in your wallet right away.</p><a class="btn alt" href="#wallet">Use a wallet</a></div>` };
@@ -121,7 +141,7 @@ const views = {
     await drawer.check();
     const { charts: [c], float } = await state();
     const slip = drawer.all().find((s) => s.at !== 'sending');
-    const top = `${back('', 'Merch table')}<h1>The table's screen</h1>`;
+    const top = `${back('', 'Back')}<h1>The table's screen</h1>`;
     if (slip && slip.at === 'paid') return { html: `${top}
       <div class="go"><h2>Give them receipt ${ending(slip.receipt)}.</h2><p>${esc(title(c))} is on it.</p></div>
       <p>Tell them: the code is under the sticker. Whoever has it can claim the chartifact, so <b>keep it like cash</b>. If it's lost, it's gone.</p>
@@ -196,13 +216,13 @@ const views = {
   // Where a receipt's outside leads. A fan can check theirs without opening it.
   async receipt() {
     const a = scanned(asked('for'));
-    if (!a) return { html: `${back('', 'Merch table')}<h1>That isn't a receipt</h1><p>Check the link, or scan it again.</p>` };
+    if (!a) return { html: `${back('', 'Back')}<h1>That isn't a receipt</h1><p>Check the link, or scan it again.</p>` };
     const [{ charts }, r] = await Promise.all([state(), lookUp(a)]);
     const what = !r.ours ? '<div class="stop"><h2>This isn\'t one of our receipts.</h2></div>'
       : r.token === null ? '<p>It\'s blank. There\'s nothing on it.</p>'
       : r.claimed ? `<p>${esc(title(charts[r.chart]))} was on this one, and it has been claimed.</p>`
       : `<div class="go"><h2>${esc(title(charts[r.chart]))} is on this receipt.</h2><p>Nobody has claimed it yet. The code is under the sticker.</p></div><a class="btn" href="#claim">Claim it</a>`;
-    return { html: `${back('', 'Merch table')}<h1>Receipt ${ending(a)}</h1>${what}
+    return { html: `${back('', 'Back')}<h1>Receipt ${ending(a)}</h1>${what}
       ${r.ours && r.token === null ? `<a class="btn alt" href="#till?receipt=${a}">I'm running the table: sell onto this one</a>` : ''}` };
   },
 
@@ -228,7 +248,7 @@ const views = {
   async claim() {
     const given = asked('code');
     return { html: `
-      ${back('', 'Merch table')}
+      ${back('', 'Back')}
       <h1>Claim with your receipt</h1>
       <form id="claimform" novalidate>
         <label for="code">The code on your receipt</label><input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" value="${esc(given)}">

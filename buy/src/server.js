@@ -153,7 +153,9 @@ async function body(req) {
 let line = Promise.resolve();
 const inTurn = (f) => { const p = line.then(f); line = p.catch(() => {}); return p; };
 
-const FILES = { '/': ['index.html', 'text/html; charset=utf-8'], '/page.js': ['page.js', 'text/javascript; charset=utf-8'] };
+const FILES = { '/': ['index.html', 'text/html; charset=utf-8'], '/page.js': ['page.js', 'text/javascript; charset=utf-8'],
+  '/harry-august.mp3': ['harry-august.mp3', 'audio/mpeg'], '/aesthetic.otf': ['aesthetic.otf', 'font/otf'],
+  '/Cabin-Regular.ttf': ['Cabin-Regular.ttf', 'font/ttf'], '/Cabin-SemiBold.ttf': ['Cabin-SemiBold.ttf', 'font/ttf'], '/Cabin-Bold.ttf': ['Cabin-Bold.ttf', 'font/ttf'] };
 
 const server = createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
@@ -161,8 +163,17 @@ const server = createServer(async (req, res) => {
   try {
     if (req.method === 'GET' && FILES[u.pathname]) {
       const [name, type] = FILES[u.pathname];
-      res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
-      return res.end(await readFile(HERE + name));
+      const file = await readFile(HERE + name);
+      const head = { 'content-type': type, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'accept-ranges': 'bytes' };
+      // An iPhone won't play a sound it can't ask for in pieces.
+      const part = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
+      if (part && Number(part[1]) < file.length) {
+        const from = Number(part[1]), to = Math.min(part[2] ? Number(part[2]) : Infinity, file.length - 1);
+        res.writeHead(206, { ...head, 'content-range': `bytes ${from}-${to}/${file.length}` });
+        return res.end(file.subarray(from, to + 1));
+      }
+      res.writeHead(200, head);
+      return res.end(file);
     }
     if (req.method === 'POST' && u.pathname === '/rpc') {
       const b = await body(req);
