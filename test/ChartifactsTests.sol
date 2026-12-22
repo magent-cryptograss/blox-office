@@ -4,577 +4,418 @@ pragma solidity ^0.8.20;
 import "forge-std/Test.sol";
 import "../contracts/Chartifacts.sol";
 
-// A picker "wallet" that tries to collect twice in one go.
-contract GreedyWallet {
-    Chartifacts chartifacts;
-    uint256 public timesPaid;
-
-    constructor(Chartifacts _chartifacts) {
-        chartifacts = _chartifacts;
-    }
-
-    function collect() external {
-        chartifacts.collect();
-    }
-
-    receive() external payable {
-        timesPaid++;
-        if (timesPaid < 3) {
-            try chartifacts.collect() {} catch {}
-        }
-    }
+contract FakePyre {
+    uint256 public fed;
+    bool public refuses;
+    function refuse() external { refuses = true; }
+    receive() external payable { require(!refuses, "no"); fed += msg.value; }
 }
 
 contract ChartifactsTests is Test {
-    Chartifacts chartifacts;
+    Chartifacts whole;  // chartifacts: one of each
+    Chartifacts parts;  // partifacts: no limit
+    FakePyre pyre;
 
-    address band = makeAddr("band");
-    address harry = makeAddr("harry");
-    address kyle = makeAddr("kyle");
-    address fan = makeAddr("fan");
-    address otherFan = makeAddr("otherFan");
-    address stranger = makeAddr("stranger");
+    address band = address(0xBA0D);
+    address harry = address(0x4A44);
+    address fan = address(0xFA01);
+    address fan2 = address(0xFA02);
+    uint256 receiptKey = uint256(keccak256("chartifacts claim, some long random code"));
+    address receipt;
 
     string constant CUT = "QmS3QEZFa1c75BBa9vwNEsXkS6GBmS75Cs6RyDJBXqRx8a";
-    uint256 constant PRICE = 0.01 ether;
-
-    uint256 harrys; // Harry Clark's chart for August: 100 shares, 40% to Harry
-    uint256 kyles;  // Kyle Tuttle's: 100 shares, no wallet yet
 
     function setUp() public {
+        whole = new Chartifacts("Chartifacts", "CHART", 1, band);
+        parts = new Chartifacts("Partifacts", "PART", 0, band);
+        pyre = new FakePyre();
+        receipt = vm.addr(receiptKey);
+        vm.deal(fan, 1000 ether);
+        vm.deal(fan2, 1000 ether);
+        vm.deal(band, 1000 ether);
+    }
+
+    // Harry gets 50, Skyler (who takes no solo on it) 5, the band the rest.
+    function _list(Chartifacts c, string memory part, uint256 price) internal returns (uint256) {
+        string[] memory names = new string[](2);
+        uint256[] memory percents = new uint256[](2);
+        names[0] = "Harry Clark"; percents[0] = 50;
+        names[1] = "Skyler Golden"; percents[1] = 5;
         vm.prank(band);
-        chartifacts = new Chartifacts("https://example.invalid/{id}.json");
-
-        vm.startPrank(band);
-        harrys = chartifacts.list("August", "Harry Clark", CUT, "", 100, PRICE, 40, bytes32(0));
-        chartifacts.setPickerWallet(harrys, harry);
-        kyles = chartifacts.list("August", "Kyle Tuttle", CUT, "", 100, PRICE, 40, bytes32(0));
-        vm.stopPrank();
-
-        vm.deal(fan, 100 ether);
-        vm.deal(otherFan, 100 ether);
-        vm.deal(stranger, 100 ether);
+        return c.list("August", CUT, "Harry Clark", part, price, names, percents);
     }
 
-    // ---- listing ----
-
-    function testListingRecordsWhatItIs() public view {
-        (string memory song, string memory picker, string memory cut, string memory part, uint256 shares,
-            uint256 spokenFor, uint256 price, address pickerWallet, uint256 pickerPercent, bytes32 paperSeal) =
-            chartifacts.chartifacts(harrys);
-        assertEq(song, "August");
-        assertEq(picker, "Harry Clark");
-        assertEq(cut, CUT);
-        assertEq(part, "");
-        assertEq(shares, 100);
-        assertEq(spokenFor, 0);
-        assertEq(price, PRICE);
-        assertEq(pickerWallet, harry);
-        assertEq(pickerPercent, 40);
-        assertEq(paperSeal, bytes32(0));
-        assertEq(chartifacts.count(), 2);
-        assertEq(chartifacts.sharesLeft(harrys), 100);
+    function _buy(Chartifacts c, uint256 chart, address who, uint256 price) internal returns (uint256) {
+        vm.prank(who);
+        return c.buy{value: price}(chart, who);
     }
 
-    function testOnlyTheBandLists() public {
-        vm.prank(stranger);
+    function _sign(Chartifacts c, uint256 key, uint256 token, address to) internal view returns (bytes memory) {
+        bytes32 said = keccak256(abi.encode(address(c), block.chainid, token, to));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, MessageHashUtils.toEthSignedMessageHash(said));
+        return abi.encodePacked(r, s, v);
+    }
+
+    // --- one of one, and any number ---
+
+    function test_there_is_one_chartifact() public {
+        uint256 c = _list(whole, "", 5 ether);
+        uint256 t = _buy(whole, c, fan, 5 ether);
+        assertEq(whole.ownerOf(t), fan);
+        vm.prank(fan2);
+        vm.expectRevert("sold out");
+        whole.buy{value: 5 ether}(c, fan2);
+    }
+
+    function test_any_number_of_people_have_the_same_partifact() public {
+        uint256 c = _list(parts, "third A part", 0.01 ether);
+        for (uint160 i = 1; i <= 50; i++) {
+            uint256 t = _buy(parts, c, fan, 0.01 ether);
+            assertEq(parts.chartOf(t), c);
+        }
+        assertEq(parts.balanceOf(fan), 50);
+        assertEq(parts.chartAt(c).sold, 50);
+    }
+
+    function test_partifacts_never_stand_in_the_way_of_the_chartifact() public {
+        uint256 p = _list(parts, "third A part", 0.01 ether);
+        _buy(parts, p, fan2, 0.01 ether);
+        uint256 c = _list(whole, "", 5 ether);
+        uint256 t = _buy(whole, c, fan, 5 ether);
+        assertEq(whole.ownerOf(t), fan);
+    }
+
+    function test_a_cap_of_a_hundred_works_too() public { // if a "part" is ever a slice
+        Chartifacts slices = new Chartifacts("Partifacts", "PART", 100, band);
+        uint256 c = _list(slices, "", 0.01 ether);
+        for (uint256 i = 0; i < 100; i++) _buy(slices, c, fan, 0.01 ether);
+        vm.prank(fan);
+        vm.expectRevert("sold out");
+        slices.buy{value: 0.01 ether}(c, fan);
+    }
+
+    function test_two_charts_do_not_share_a_count() public {
+        uint256 a = _list(whole, "", 1 ether);
+        vm.prank(band);
+        uint256 b = whole.list("August", CUT, "Kyle Tuttle", "", 1 ether, new string[](0), new uint256[](0));
+        uint256 t1 = _buy(whole, a, fan, 1 ether);
+        uint256 t2 = _buy(whole, b, fan, 1 ether);
+        assertEq(whole.chartOf(t1), a);
+        assertEq(whole.chartOf(t2), b);
+    }
+
+    // --- listing ---
+
+    function test_only_the_band_runs_it() public {
+        uint256 c = _list(whole, "", 1 ether);
+        vm.startPrank(fan);
         vm.expectRevert("only the band can do this");
-        chartifacts.list("August", "Maddie Denton", CUT, "", 100, PRICE, 0, bytes32(0));
+        whole.list("August", CUT, "x", "", 1, new string[](0), new uint256[](0));
+        vm.expectRevert("only the band can do this");
+        whole.setPrice(c, 1);
+        vm.expectRevert("only the band can do this");
+        whole.setLabel(c, address(pyre), 1);
+        vm.expectRevert("only the band can do this");
+        whole.setWallet("Harry Clark", fan);
+        vm.expectRevert("only the band can do this");
+        whole.handOver(fan);
+        vm.expectRevert("only the band can do this");
+        whole.setBaseUri("x");
+        vm.stopPrank();
     }
 
-    function testSameChartCannotBeListedTwice() public {
+    function test_the_same_chart_is_listed_once() public {
+        _list(whole, "", 1 ether);
         vm.prank(band);
         vm.expectRevert("this chart is already listed");
-        chartifacts.list("August (again)", "Harry Clark", CUT, "", 5, 1, 0, bytes32(0));
+        whole.list("August", CUT, "Harry Clark", "", 1, new string[](0), new uint256[](0));
     }
 
-    function testSamePickerMayHaveSeparateParts() public {
+    function test_nobody_gives_out_more_than_all_of_it() public {
+        string[] memory n = new string[](1);
+        uint256[] memory p = new uint256[](1);
+        n[0] = "Harry Clark"; p[0] = 101;
         vm.prank(band);
-        uint256 id = chartifacts.list("August", "Harry Clark", CUT, "third A part", 10, PRICE, 40, bytes32(0));
-        assertEq(id, 2);
-    }
+        vm.expectRevert("that is more than all of it");
+        whole.list("August", CUT, "Harry Clark", "", 1 ether, n, p);
 
-    function testFieldsCannotBeShuffledIntoADuplicate() public {
-        // "ab" + "c" and "a" + "bc" must not count as the same chart.
+        uint256 c = _list(whole, "", 1 ether); // 55 given
         vm.startPrank(band);
-        chartifacts.list("x", "c", "ab", "", 1, 1, 0, bytes32(0));
-        chartifacts.list("x", "bc", "a", "", 1, 1, 0, bytes32(0));
+        vm.expectRevert("that is more than all of it");
+        whole.setLabel(c, address(pyre), 46);
+        whole.setLabel(c, address(pyre), 45);
         vm.stopPrank();
     }
 
-    function testListingRefusesNoSharesAndBadPercent() public {
+    function test_the_list_refuses_nonsense() public {
         vm.startPrank(band);
-        vm.expectRevert("a chartifact needs at least one share");
-        chartifacts.list("August", "Maddie Denton", CUT, "", 0, PRICE, 0, bytes32(0));
-        vm.expectRevert("a percent is 0 to 100");
-        chartifacts.list("August", "Maddie Denton", CUT, "", 100, PRICE, 101, bytes32(0));
+        vm.expectRevert("it needs a price");
+        whole.list("August", CUT, "a", "", 0, new string[](0), new uint256[](0));
+        vm.expectRevert("a percent for each name");
+        whole.list("August", CUT, "b", "", 1, new string[](1), new uint256[](0));
+        vm.expectRevert("no chart by that number");
+        whole.setPrice(7, 1);
         vm.stopPrank();
+        uint256 c = _list(whole, "", 1 ether);
+        vm.startPrank(band);
+        vm.expectRevert("it needs a price");
+        whole.setPrice(c, 0);
+        vm.expectRevert("a pyre and a slider, or neither");
+        whole.setLabel(c, address(pyre), 0);
+        vm.expectRevert("a pyre and a slider, or neither");
+        whole.setLabel(c, address(0), 5);
+        vm.stopPrank();
+        vm.prank(fan);
+        vm.expectRevert("no chart by that number");
+        whole.buy{value: 1}(9, fan);
     }
 
-    // ---- buying ----
+    // --- the money ---
 
-    function testBuyingGivesSharesAndSplitsTheMoney() public {
-        vm.prank(fan);
-        chartifacts.buy{value: 3 * PRICE}(harrys, 3);
-
-        assertEq(chartifacts.balanceOf(fan, harrys), 3);
-        assertEq(chartifacts.sharesLeft(harrys), 97);
-        assertEq(chartifacts.owed(harry), (3 * PRICE * 40) / 100);
-        assertEq(chartifacts.owed(band), 3 * PRICE - (3 * PRICE * 40) / 100);
-        assertEq(address(chartifacts).balance, 3 * PRICE);
-    }
-
-    // Kyle has no wallet on file. His 40% is held under his chartifact: it is
-    // not the band's, and it is not lost to the zero address.
-    function testWithNoPickerWalletThePickersCutIsHeld() public {
-        vm.prank(fan);
-        chartifacts.buy{value: 2 * PRICE}(kyles, 2);
-
-        uint256 kylesCut = (2 * PRICE * 40) / 100;
-        assertEq(chartifacts.heldForPicker(kyles), kylesCut);
-        assertEq(chartifacts.owed(band), 2 * PRICE - kylesCut);
-        assertEq(chartifacts.owed(address(0)), 0);
-        assertEq(chartifacts.heldForPicker(harrys), 0);
-        assertEq(address(chartifacts).balance, 2 * PRICE);
-    }
-
-    function testTheBandCannotCollectWhatIsHeld() public {
-        vm.prank(fan);
-        chartifacts.buy{value: 2 * PRICE}(kyles, 2);
-        uint256 kylesCut = (2 * PRICE * 40) / 100;
-
-        vm.prank(band);
-        chartifacts.collect();
-        assertEq(band.balance, 2 * PRICE - kylesCut);
-        assertEq(address(chartifacts).balance, kylesCut);
-        assertEq(chartifacts.heldForPicker(kyles), kylesCut);
-
-        vm.prank(band);
-        vm.expectRevert("nothing is owed to you");
-        chartifacts.collect();
-    }
-
-    function testAWalletRecordedLaterGetsWhatWasHeldAndLaterSales() public {
-        vm.prank(fan);
-        chartifacts.buy{value: PRICE}(kyles, 1);
-        uint256 cut = (PRICE * 40) / 100;
-        assertEq(chartifacts.heldForPicker(kyles), cut);
-
-        vm.prank(band);
-        chartifacts.setPickerWallet(kyles, kyle);
-        assertEq(chartifacts.heldForPicker(kyles), 0);
-        assertEq(chartifacts.owed(kyle), cut);
-
-        vm.prank(fan);
-        chartifacts.buy{value: PRICE}(kyles, 1);
-        assertEq(chartifacts.heldForPicker(kyles), 0);
-        assertEq(chartifacts.owed(kyle), 2 * cut);
-        assertEq(chartifacts.owed(band), 2 * PRICE - 2 * cut);
-
-        vm.prank(kyle);
-        chartifacts.collect();
-        assertEq(kyle.balance, 2 * cut);
-    }
-
-    // Taking a wallet off file sends nothing to the zero address. What was
-    // owed to the old wallet stays owed to it; later cuts are held again.
-    function testTakingAWalletOffFileHoldsLaterCuts() public {
-        vm.prank(fan);
-        chartifacts.buy{value: PRICE}(harrys, 1);
-        uint256 cut = (PRICE * 40) / 100;
-
-        vm.prank(band);
-        chartifacts.setPickerWallet(harrys, address(0));
-        vm.prank(fan);
-        chartifacts.buy{value: PRICE}(harrys, 1);
-
-        assertEq(chartifacts.owed(harry), cut);
-        assertEq(chartifacts.heldForPicker(harrys), cut);
-        assertEq(chartifacts.owed(address(0)), 0);
-
-        // Off file twice over changes nothing.
-        vm.prank(band);
-        chartifacts.setPickerWallet(harrys, address(0));
-        assertEq(chartifacts.heldForPicker(harrys), cut);
-
-        // A new wallet gets what was held, and the old one keeps its own.
-        vm.prank(band);
-        chartifacts.setPickerWallet(harrys, otherFan);
-        assertEq(chartifacts.owed(otherFan), cut);
-        assertEq(chartifacts.owed(harry), cut);
-        assertEq(chartifacts.heldForPicker(harrys), 0);
-    }
-
-    // One picker's held money never leaves by another chartifact's wallet.
-    function testWhatIsHeldStaysWithItsOwnChartifact() public {
-        vm.prank(fan);
-        chartifacts.buy{value: PRICE}(kyles, 1);
-        uint256 cut = (PRICE * 40) / 100;
-
-        vm.prank(band);
-        chartifacts.setPickerWallet(harrys, stranger);
-        assertEq(chartifacts.owed(stranger), 0);
-        assertEq(chartifacts.heldForPicker(kyles), cut);
-    }
-
-    function testOnlyTheBandRecordsAPickerWallet() public {
-        vm.prank(stranger);
-        vm.expectRevert("only the band can do this");
-        chartifacts.setPickerWallet(kyles, stranger);
-    }
-
-    function testWrongMoneyIsRefused() public {
+    function test_send_exactly_the_price() public {
+        uint256 c = _list(whole, "", 1 ether);
         vm.startPrank(fan);
         vm.expectRevert("send exactly the price");
-        chartifacts.buy{value: PRICE - 1}(harrys, 1);
+        whole.buy{value: 1 ether - 1}(c, fan);
         vm.expectRevert("send exactly the price");
-        chartifacts.buy{value: PRICE + 1}(harrys, 1);
-        vm.expectRevert("send exactly the price");
-        chartifacts.buy{value: 0}(harrys, 1);
+        whole.buy{value: 1 ether + 1}(c, fan);
         vm.stopPrank();
     }
 
-    function testCannotBuyMoreThanThereIs() public {
-        vm.prank(fan);
-        chartifacts.buy{value: 99 * PRICE}(harrys, 99);
+    function test_a_pickers_part_waits_until_there_is_a_wallet() public {
+        uint256 c = _list(parts, "third A part", 1 ether);
+        _buy(parts, c, fan, 1 ether);
+        assertEq(parts.waitingFor("Harry Clark"), 0.5 ether);
+        assertEq(parts.waitingFor("Skyler Golden"), 0.05 ether);
+        assertEq(parts.owed(band), 0.45 ether);
 
-        vm.prank(otherFan);
-        vm.expectRevert("not that many shares left");
-        chartifacts.buy{value: 2 * PRICE}(harrys, 2);
-
-        vm.prank(otherFan);
-        chartifacts.buy{value: PRICE}(harrys, 1);
-        assertEq(chartifacts.sharesLeft(harrys), 0);
-
-        vm.prank(stranger);
-        vm.expectRevert("not that many shares left");
-        chartifacts.buy{value: PRICE}(harrys, 1);
-    }
-
-    function testBuyingAChartifactThatIsNotThereFails() public {
-        vm.prank(fan);
-        vm.expectRevert("no chartifact by that number");
-        chartifacts.buy{value: PRICE}(99, 1);
-
-        // The first number never listed is refused too: two are listed, 0 and 1.
-        assertEq(chartifacts.count(), 2);
-        vm.prank(fan);
-        vm.expectRevert("no chartifact by that number");
-        chartifacts.buy{value: PRICE}(2, 1);
-    }
-
-    // re, #merch, 22 Nov 2026: a wrong number used to come back as an array
-    // panic in hexadecimal. Everything that takes a number says so in words.
-    function testEveryAskForAChartifactThatIsNotThereSaysSo() public {
-        vm.startPrank(band);
-        vm.expectRevert("no chartifact by that number");
-        chartifacts.setPrice(2, PRICE);
-        vm.expectRevert("no chartifact by that number");
-        chartifacts.setPickerWallet(2, harry);
-        vm.expectRevert("no chartifact by that number");
-        chartifacts.give(2, fan, 1);
-        vm.expectRevert("no chartifact by that number");
-        chartifacts.setAside(2, 1, keccak256("goys-teeth-4417"));
-        vm.stopPrank();
-
-        vm.expectRevert("no chartifact by that number");
-        chartifacts.sharesLeft(2);
-        vm.expectRevert("no chartifact by that number");
-        chartifacts.holdsAll(fan, 2);
-
-        // And a stranger asking for one learns only that they are not the band.
-        vm.prank(stranger);
-        vm.expectRevert("only the band can do this");
-        chartifacts.setPrice(2, PRICE);
-    }
-
-    function testHoldingAll() public {
-        vm.prank(fan);
-        chartifacts.buy{value: 99 * PRICE}(harrys, 99);
-        assertFalse(chartifacts.holdsAll(fan, harrys));
-
-        vm.prank(fan);
-        chartifacts.buy{value: PRICE}(harrys, 1);
-        assertTrue(chartifacts.holdsAll(fan, harrys));
-        assertFalse(chartifacts.holdsAll(otherFan, harrys));
-    }
-
-    function testAPriceChangeTouchesOnlyLaterSales() public {
-        vm.prank(fan);
-        chartifacts.buy{value: PRICE}(harrys, 1);
-
+        vm.expectEmit(true, true, false, true);
+        emit Chartifacts.WalletSet("Harry Clark", address(0), harry);
         vm.prank(band);
-        chartifacts.setPrice(harrys, 2 * PRICE);
+        parts.setWallet("Harry Clark", harry);
+        assertEq(parts.waitingFor("Harry Clark"), 0);
 
-        vm.prank(fan);
-        vm.expectRevert("send exactly the price");
-        chartifacts.buy{value: PRICE}(harrys, 1);
-
-        vm.prank(fan);
-        chartifacts.buy{value: 2 * PRICE}(harrys, 1);
-        assertEq(chartifacts.balanceOf(fan, harrys), 2);
-    }
-
-    function testOnlyTheBandSetsThePrice() public {
-        vm.prank(stranger);
-        vm.expectRevert("only the band can do this");
-        chartifacts.setPrice(harrys, 0);
-    }
-
-    // ---- shares are the holder's own ----
-
-    function testAHolderMovesSharesWithoutTheBand() public {
-        vm.prank(fan);
-        chartifacts.buy{value: 5 * PRICE}(harrys, 5);
-
-        vm.prank(fan);
-        chartifacts.safeTransferFrom(fan, otherFan, harrys, 2, "");
-        assertEq(chartifacts.balanceOf(fan, harrys), 3);
-        assertEq(chartifacts.balanceOf(otherFan, harrys), 2);
-    }
-
-    function testNobodyElseMovesAHoldersShares() public {
-        vm.prank(fan);
-        chartifacts.buy{value: 5 * PRICE}(harrys, 5);
-
-        vm.prank(band);
-        vm.expectRevert();
-        chartifacts.safeTransferFrom(fan, band, harrys, 5, "");
-
-        vm.prank(stranger);
-        vm.expectRevert();
-        chartifacts.safeTransferFrom(fan, stranger, harrys, 1, "");
-    }
-
-    // ---- giving ----
-
-    function testTheBandGivesShares() public {
-        vm.prank(band);
-        chartifacts.give(harrys, harry, 10);
-        assertEq(chartifacts.balanceOf(harry, harrys), 10);
-        assertEq(chartifacts.sharesLeft(harrys), 90);
-        assertEq(chartifacts.owed(band), 0);
-    }
-
-    function testGivingCountsAgainstTheShares() public {
-        vm.prank(band);
-        chartifacts.give(harrys, harry, 100);
-        vm.prank(band);
-        vm.expectRevert("not that many shares left");
-        chartifacts.give(harrys, harry, 1);
-    }
-
-    function testOnlyTheBandGives() public {
-        vm.prank(stranger);
-        vm.expectRevert("only the band can do this");
-        chartifacts.give(harrys, stranger, 1);
-    }
-
-    // ---- set aside, and claim ----
-
-    function testSetAsideThenClaim() public {
-        bytes32 codeHash = keccak256(bytes("goys-teeth-4417"));
-        vm.prank(band);
-        chartifacts.setAside(harrys, 2, codeHash);
-
-        assertEq(chartifacts.sharesLeft(harrys), 98);
-        assertEq(chartifacts.balanceOf(fan, harrys), 0);
-
-        // Anyone holding the code can send the shares anywhere: here a
-        // stranger (think: a relayer paying the gas) sends them to the fan.
-        vm.prank(stranger);
-        chartifacts.claim("goys-teeth-4417", fan);
-        assertEq(chartifacts.balanceOf(fan, harrys), 2);
-        assertEq(chartifacts.sharesLeft(harrys), 98);
-    }
-
-    function testACodeWorksOnce() public {
-        vm.prank(band);
-        chartifacts.setAside(harrys, 2, keccak256(bytes("once")));
-        chartifacts.claim("once", fan);
-        vm.expectRevert("no shares are waiting under that code");
-        chartifacts.claim("once", fan);
-    }
-
-    function testAWrongCodeGetsNothing() public {
-        vm.prank(band);
-        chartifacts.setAside(harrys, 2, keccak256(bytes("right")));
-        vm.expectRevert("no shares are waiting under that code");
-        chartifacts.claim("wrong", stranger);
-        vm.expectRevert("no shares are waiting under that code");
-        chartifacts.claim("", stranger);
-    }
-
-    function testSharesSetAsideCannotBeBought() public {
-        vm.prank(band);
-        chartifacts.setAside(harrys, 100, keccak256(bytes("all of it")));
-        vm.prank(fan);
-        vm.expectRevert("not that many shares left");
-        chartifacts.buy{value: PRICE}(harrys, 1);
-    }
-
-    function testACodeCannotBeUsedForTwoSetAsides() public {
-        bytes32 codeHash = keccak256(bytes("same"));
-        vm.startPrank(band);
-        chartifacts.setAside(harrys, 1, codeHash);
-        vm.expectRevert("that code is already in use");
-        chartifacts.setAside(kyles, 1, codeHash);
-        vm.expectRevert("set aside at least one share");
-        chartifacts.setAside(kyles, 0, keccak256(bytes("empty")));
-        vm.stopPrank();
-    }
-
-    function testOnlyTheBandSetsAside() public {
-        vm.prank(stranger);
-        vm.expectRevert("only the band can do this");
-        chartifacts.setAside(harrys, 1, keccak256(bytes("mine")));
-    }
-
-    // ---- collecting ----
-
-    function testPickerAndBandCollect() public {
-        vm.prank(fan);
-        chartifacts.buy{value: 10 * PRICE}(harrys, 10);
-
+        _buy(parts, c, fan, 1 ether); // and from now on it goes straight there
         vm.prank(harry);
-        chartifacts.collect();
-        assertEq(harry.balance, 4 * PRICE);
-        assertEq(chartifacts.owed(harry), 0);
-
-        vm.prank(band);
-        chartifacts.collect();
-        assertEq(band.balance, 6 * PRICE);
-        assertEq(address(chartifacts).balance, 0);
-    }
-
-    function testNothingOwedNothingCollected() public {
-        vm.prank(stranger);
-        vm.expectRevert("nothing is owed to you");
-        chartifacts.collect();
-
-        vm.prank(fan);
-        chartifacts.buy{value: PRICE}(harrys, 1);
-        vm.prank(harry);
-        chartifacts.collect();
+        parts.collect();
+        assertEq(harry.balance, 1 ether);
         vm.prank(harry);
         vm.expectRevert("nothing is owed to you");
-        chartifacts.collect();
+        parts.collect();
     }
 
-    function testCollectingTwiceInOneGoGetsPaidOnce() public {
-        GreedyWallet greedy = new GreedyWallet(chartifacts);
+    function test_one_wallet_covers_every_chart_of_that_picker() public {
+        uint256 a = _list(parts, "third A part", 1 ether);
+        uint256 b = _list(parts, "fourth A part", 1 ether);
+        _buy(parts, a, fan, 1 ether);
+        _buy(parts, b, fan, 1 ether);
         vm.prank(band);
-        uint256 id = chartifacts.list("August", "Maddie Denton", CUT, "", 100, PRICE, 50, bytes32(0));
-        vm.prank(band);
-        chartifacts.setPickerWallet(id, address(greedy));
+        parts.setWallet("Harry Clark", harry);
+        assertEq(parts.owed(harry), 1 ether);
+    }
 
+    function test_changing_a_wallet_is_loud_and_leaves_what_was_earned() public {
+        uint256 c = _list(parts, "third A part", 1 ether);
+        vm.prank(band);
+        parts.setWallet("Harry Clark", harry);
+        _buy(parts, c, fan, 1 ether);
+        vm.expectEmit(true, true, false, true);
+        emit Chartifacts.WalletSet("Harry Clark", harry, fan2);
+        vm.prank(band);
+        parts.setWallet("Harry Clark", fan2);
+        assertEq(parts.owed(harry), 0.5 ether);
+        assertEq(parts.owed(fan2), 0);
+        vm.prank(band);
+        vm.expectRevert("name a real wallet");
+        parts.setWallet("Harry Clark", address(0));
+    }
+
+    function test_the_slider_comes_out_of_the_bands_part() public {
+        uint256 c = _list(parts, "third A part", 1 ether);
+        vm.prank(band);
+        parts.setLabel(c, address(pyre), 20);
+        _buy(parts, c, fan, 1 ether);
+        assertEq(pyre.fed(), 0.2 ether);
+        assertEq(parts.waitingFor("Harry Clark"), 0.5 ether);
+        assertEq(parts.owed(band), 0.25 ether);
+
+        vm.prank(band); // banged to zero
+        parts.setLabel(c, address(0), 0);
+        _buy(parts, c, fan, 1 ether);
+        assertEq(pyre.fed(), 0.2 ether);
+        assertEq(parts.owed(band), 0.7 ether);
+    }
+
+    function test_a_pyre_that_refuses_undoes_the_sale() public {
+        uint256 c = _list(parts, "third A part", 1 ether);
+        vm.prank(band);
+        parts.setLabel(c, address(pyre), 20);
+        pyre.refuse();
         vm.prank(fan);
-        chartifacts.buy{value: 10 * PRICE}(id, 10);
-        // Somebody else's money is in the contract too.
-        vm.prank(otherFan);
-        chartifacts.buy{value: 10 * PRICE}(harrys, 10);
-
-        greedy.collect();
-        assertEq(address(greedy).balance, 5 * PRICE);
-        assertEq(greedy.timesPaid(), 1);
-        assertEq(chartifacts.owed(harry), 4 * PRICE);
-        assertEq(address(chartifacts).balance, 15 * PRICE);
+        vm.expectRevert("the pyre refused it");
+        parts.buy{value: 1 ether}(c, fan);
+        assertEq(parts.balanceOf(fan), 0);
+        assertEq(address(parts).balance, 0);
     }
 
-    // ---- handing over ----
-
-    function testHandingOver() public {
-        vm.prank(fan);
-        chartifacts.buy{value: PRICE}(kyles, 1);
-
+    function test_the_band_buying_for_a_dollar_buyer_pays_the_pickers_too() public {
+        uint256 c = _list(parts, "third A part", 1 ether);
         vm.prank(band);
-        chartifacts.handOver(otherFan);
-        assertEq(chartifacts.band(), otherFan);
-
-        vm.prank(band);
-        vm.expectRevert("only the band can do this");
-        chartifacts.setPrice(harrys, 1);
-
-        // What the old address earned is still its to collect: the band's
-        // side of the sale, and not what is held for Kyle.
-        uint256 kylesCut = (PRICE * 40) / 100;
-        vm.prank(band);
-        chartifacts.collect();
-        assertEq(band.balance, PRICE - kylesCut);
-
-        vm.prank(otherFan);
-        chartifacts.setPrice(harrys, 1);
-
-        // What is held for Kyle outlives the hand-over: the new band records
-        // his wallet, and it is his.
-        vm.prank(otherFan);
-        chartifacts.setPickerWallet(kyles, kyle);
-        assertEq(chartifacts.owed(kyle), kylesCut);
+        uint256 t = parts.buy{value: 1 ether}(c, fan);
+        assertEq(parts.ownerOf(t), fan);
+        assertEq(parts.waitingFor("Harry Clark"), 0.5 ether);
     }
 
-    function testHandOverNeedsAnAddressAndTheBand() public {
-        vm.prank(band);
+    function test_the_old_band_keeps_what_it_was_owed() public {
+        uint256 c = _list(parts, "third A part", 1 ether);
+        _buy(parts, c, fan, 1 ether);
+        vm.startPrank(band);
         vm.expectRevert("the band needs an address");
-        chartifacts.handOver(address(0));
-        vm.prank(stranger);
-        vm.expectRevert("only the band can do this");
-        chartifacts.handOver(stranger);
+        parts.handOver(address(0));
+        parts.handOver(fan2);
+        vm.stopPrank();
+        assertEq(parts.owed(band), 0.45 ether);
+        _buy(parts, c, fan, 1 ether);
+        assertEq(parts.owed(fan2), 0.45 ether);
     }
 
-    function testOnlyTheBandSetsTheMetadataUri() public {
-        vm.prank(stranger);
-        vm.expectRevert("only the band can do this");
-        chartifacts.setMetadataUri("https://example.invalid/evil/{id}.json");
-        vm.prank(band);
-        chartifacts.setMetadataUri("https://example.invalid/new/{id}.json");
-        assertEq(chartifacts.uri(0), "https://example.invalid/new/{id}.json");
+    function testFuzz_every_wei_is_somebodys(uint96 price, uint8 h, uint8 s, uint8 slider) public {
+        vm.assume(price > 0);
+        h = uint8(bound(h, 0, 100));
+        s = uint8(bound(s, 0, 100 - h));
+        slider = uint8(bound(slider, 0, 100 - h - s));
+        string[] memory n = new string[](2);
+        uint256[] memory p = new uint256[](2);
+        n[0] = "Harry Clark"; p[0] = h;
+        n[1] = "Skyler Golden"; p[1] = s;
+        vm.startPrank(band);
+        uint256 c = parts.list("August", CUT, "Harry Clark", "third A part", price, n, p);
+        if (slider > 0) parts.setLabel(c, address(pyre), slider);
+        vm.stopPrank();
+        vm.deal(fan, price);
+        _buy(parts, c, fan, price);
+        uint256 all = parts.waitingFor("Harry Clark") + parts.waitingFor("Skyler Golden") + parts.owed(band);
+        assertEq(address(parts).balance, all);
+        assertEq(all + pyre.fed(), price);
     }
 
-    // ---- the books always balance ----
+    // --- receipts ---
 
-    function testFuzzTheBooksBalance(uint8 a, uint8 b, uint8 percent, uint64 price, bool walletFirst, bool walletEver) public {
-        uint256 pct = bound(percent, 0, 100);
-        uint256 p = bound(price, 0, 10 ether);
-        uint256 first = bound(a, 1, 60);
-        uint256 second = bound(b, 1, 60);
-
+    function _onReceipt() internal returns (uint256 c, uint256 t) {
+        c = _list(parts, "third A part", 1 ether);
         vm.prank(band);
-        uint256 id = chartifacts.list("Paint Exchange", "Harry Clark", "cut", "", 100, p, pct, bytes32(0));
-        if (walletFirst) {
-            vm.prank(band);
-            chartifacts.setPickerWallet(id, harry);
-        }
+        t = parts.buyForReceipt{value: 1 ether}(c, receipt);
+    }
 
-        vm.deal(fan, first * p);
+    function test_a_stranger_can_carry_a_claim_but_not_steer_it() public {
+        (, uint256 t) = _onReceipt();
+        bytes memory sig = _sign(parts, receiptKey, t, fan);
+        vm.startPrank(address(0xBAD));
+        vm.expectRevert("that is not this receipt's code");
+        parts.claim(t, address(0xBAD), sig);
+        parts.claim(t, fan, sig);
+        vm.stopPrank();
+        assertEq(parts.ownerOf(t), fan);
+    }
+
+    function test_the_wrong_code_gets_nothing() public {
+        (, uint256 t) = _onReceipt();
+        bytes memory sig = _sign(parts, 12345, t, fan);
+        vm.expectRevert("that is not this receipt's code");
+        parts.claim(t, fan, sig);
+        vm.expectRevert();
+        parts.claim(t, fan, new bytes(65)); // ecrecover's zero address
+    }
+
+    function test_a_claim_is_for_one_contract_and_one_chain() public {
+        (, uint256 t) = _onReceipt();
+        bytes memory other = _sign(whole, receiptKey, t, fan);
+        vm.expectRevert("that is not this receipt's code");
+        parts.claim(t, fan, other);
+        bytes memory sig = _sign(parts, receiptKey, t, fan);
+        vm.chainId(10);
+        vm.expectRevert("that is not this receipt's code");
+        parts.claim(t, fan, sig);
+    }
+
+    function test_an_old_claim_is_no_good_again() public {
+        (uint256 c, uint256 t) = _onReceipt();
+        bytes memory sig = _sign(parts, receiptKey, t, fan);
+        parts.claim(t, fan, sig);
+        vm.expectRevert("this one is not on a receipt");
+        parts.claim(t, fan, sig);
+
+        // the same code used for a second sale: the old signature can't take it
+        vm.prank(band);
+        uint256 t2 = parts.buyForReceipt{value: 1 ether}(c, receipt);
+        vm.expectRevert("that is not this receipt's code");
+        parts.claim(t2, fan, sig);
+
+        // and the first token sent back to the receipt's address can't be pulled
         vm.prank(fan);
-        chartifacts.buy{value: first * p}(id, first);
+        parts.transferFrom(fan, receipt, t);
+        vm.expectRevert("this one is not on a receipt");
+        parts.claim(t, fan, sig);
+    }
 
-        // The wallet may come between the two sales, or never.
-        if (!walletFirst && walletEver) {
-            vm.prank(band);
-            chartifacts.setPickerWallet(id, harry);
-        }
+    function test_a_signature_never_moves_a_token_bought_the_plain_way() public {
+        uint256 c = _list(parts, "third A part", 1 ether);
+        uint256 t = _buy(parts, c, fan, 1 ether);
+        vm.expectRevert("this one is not on a receipt");
+        parts.claim(t, fan2, new bytes(65));
+    }
 
-        vm.deal(otherFan, second * p);
-        vm.prank(otherFan);
-        if (first + second > 100) {
-            vm.expectRevert("not that many shares left");
-            chartifacts.buy{value: second * p}(id, second);
-            second = 0;
-        } else {
-            chartifacts.buy{value: second * p}(id, second);
-        }
+    // --- binding ---
 
-        uint256 paid = (first + second) * p;
-        // Every wei paid is owed to the picker, owed to the band, or held for
-        // the picker. And the picker's side is the percent of each sale.
-        uint256 pickersSide = (first * p * pct) / 100 + (second * p * pct) / 100;
-        assertEq(chartifacts.owed(harry) + chartifacts.heldForPicker(id), pickersSide);
-        assertEq(chartifacts.owed(harry) + chartifacts.owed(band) + chartifacts.heldForPicker(id), paid);
-        if (walletFirst || walletEver) assertEq(chartifacts.heldForPicker(id), 0);
-        else assertEq(chartifacts.owed(harry), 0);
-        assertEq(address(chartifacts).balance, paid);
-        assertEq(chartifacts.balanceOf(fan, id) + chartifacts.balanceOf(otherFan, id), first + second);
-        assertEq(chartifacts.sharesLeft(id), 100 - first - second);
+    function test_a_bound_token_never_moves() public {
+        uint256 c = _list(parts, "third A part", 1 ether);
+        uint256 t = _buy(parts, c, fan, 1 ether);
+        assertFalse(parts.locked(t));
+        vm.prank(fan2);
+        vm.expectRevert("it is not yours to bind");
+        parts.bind(t);
+        vm.prank(fan);
+        parts.approve(fan2, t);
+        vm.expectEmit(false, false, false, true);
+        emit Chartifacts.Locked(t);
+        vm.prank(fan);
+        parts.bind(t);
+        assertTrue(parts.locked(t));
+        vm.prank(fan);
+        vm.expectRevert("it is bound to its holder");
+        parts.transferFrom(fan, fan2, t);
+        vm.prank(fan2);
+        vm.expectRevert("it is bound to its holder");
+        parts.transferFrom(fan, fan2, t);
+        vm.prank(fan);
+        vm.expectRevert("it is already bound");
+        parts.bind(t);
+        assertTrue(parts.supportsInterface(0xb45a3c0e));
+        assertTrue(parts.supportsInterface(0x80ac58cd));
+        vm.expectRevert();
+        parts.locked(999);
+    }
+
+    function test_an_unbound_token_moves_freely() public {
+        uint256 c = _list(whole, "", 1 ether);
+        uint256 t = _buy(whole, c, fan, 1 ether);
+        vm.prank(fan);
+        whole.transferFrom(fan, fan2, t);
+        assertEq(whole.ownerOf(t), fan2);
+    }
+
+    function test_words_and_pictures() public {
+        uint256 c = _list(whole, "", 1 ether);
+        uint256 t = _buy(whole, c, fan, 1 ether);
+        vm.prank(band);
+        whole.setBaseUri("https://example.org/chartifacts/");
+        assertEq(whole.tokenURI(t), "https://example.org/chartifacts/1");
+        assertEq(whole.chartAt(c).picker, "Harry Clark");
+        assertEq(whole.count(), 1);
+    }
+
+    function test_it_needs_a_band() public {
+        vm.expectRevert("the band needs an address");
+        new Chartifacts("Chartifacts", "CHART", 1, address(0));
     }
 }
