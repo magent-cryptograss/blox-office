@@ -41,7 +41,7 @@ html{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 body{width:11in;height:17in;padding:.7in;display:flex;flex-direction:column;overflow:hidden;background:var(--bg);color:var(--ink);font:400 19pt/1.32 Cabin,sans-serif}
 .paper{--bg:#edf1e8;--ink:#1c2a1e;--soft:#4c5d4e;--quiet:#a9b79c;--mark:#8a2f3d;--line:#a9b79c}
 .night{--bg:#121a14;--ink:#eaf1e4;--soft:#b5c4b1;--quiet:#4d6050;--mark:#f08c98;--line:#4d6050}
-.top{display:flex;justify-content:space-between;color:var(--soft)}.top b{color:var(--ink)}
+.top{display:flex;justify-content:space-between;color:var(--soft)}.top span{text-align:right}.top b{color:var(--ink)}
 h1{font:400 72pt/1.05 aesthetic,serif;margin:.35in 0 .25in;white-space:nowrap}
 .lead{font-size:24pt;line-height:1.25}
 .wave{margin-top:.45in}
@@ -64,7 +64,7 @@ const qr = `<div class="qr">${code(url)}</div>`;
 
 const page = (look) => `<!doctype html><html lang="en"><meta charset="utf-8"><title>Merch poster, ${look}</title><style>${css}.paper .bars{height:2.5in}</style>
 <body class="${look}">${mock ? '<div class="mock">Mock-up. The code opens the practice page, and nothing is for sale.</div>' : ''}
-<div class="top"><b>cryptograss</b><span>Justin Holmes at Dee's, Monday, February 1</span></div>
+<div class="top"><b>cryptograss</b><span>Justin Holmes' Immutable String Band<br>Dee's, Monday, February 1</span></div>
 <h1>One mandolin part.<br>One owner.</h1>
 <p class="lead">Harry Clark's mandolin on August is a chartifact. There's only one.</p>
 <div class="wave"><div class="who"><span>Harry steps out here</span></div><div class="bars">${bars}</div></div>
