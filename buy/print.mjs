@@ -4,7 +4,7 @@
 //   addresses.json   for the table's page. No secret.
 //
 //   npm ci
-//   npm run print -- --site https://cryptograss.live/ --count 40 --out ~/receipts
+//   npm run print -- --site https://cryptograss.live/merch/ --count 40 --out ~/receipts
 import { mkdirSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { resolve, dirname, join } from 'node:path';
@@ -39,6 +39,13 @@ export function newReceipts(count) {
   return [...byEnding.values()];
 }
 
+// The page a fan types the code into: its whole address, since the site's front
+// page may be something else.
+export function typed(site) {
+  const u = new URL(site);
+  return u.host + (u.pathname === '/' ? '' : u.pathname.replace(/\/$/, ''));
+}
+
 function qr(text) {
   const q = qrcode(0, 'M');
   q.addData(text);
@@ -54,7 +61,7 @@ function receiptHtml(site, { code, address }) {
   <div class="outside"><h2>Receipt ${ending(address)}</h2><div class="qr">${qr(outside(site, address))}</div>
     <p>Scan to see what it holds. If the sticker's been opened, give it back.</p><p><b>Keep it like cash.</b></p></div>
   <div class="inside"><h2>Your code</h2><div class="qr">${qr(inside(site, code))}</div>
-    <p class="code">${code.slice(0, 20)}<br>${code.slice(20)}</p><p>Scan it, or type it at ${new URL(site).host}. Show nobody.</p></div>
+    <p class="code">${code.slice(0, 20)}<br>${code.slice(20)}</p><p>Scan it, or type it at ${typed(site)}. Show nobody.</p></div>
   <div class="flap"></div>
 </section>`;
 }

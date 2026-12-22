@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, statSync, mkdirSync, symlinkSync } from 'nod
 import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { writeReceipts, siteOf, countOf } from '../print.mjs';
+import { writeReceipts, siteOf, countOf, typed } from '../print.mjs';
 import { accountOf, isCode, ending } from '../src/receipt.js';
 
 const site = 'https://example.test/';
@@ -53,4 +53,11 @@ test('a site or a count that would spoil the paper is refused', () => {
   for (const bad of [undefined, 'cryptograss.live', 'http://cryptograss.live/', 'https://a.test/page', 'https://a.test/#x', 'https://a.test/?x=1']) assert.throws(() => siteOf(bad));
   for (const bad of [undefined, '0', '-1', '1.5', 'ten', '1001', '1e2']) assert.throws(() => countOf(bad));
   assert.equal(spawnSync(process.execPath, ['print.mjs', '--count', '3']).status, 1);
+});
+
+test('a fan who types the code is sent to the claim page, not the front page', () => {
+  assert.equal(typed('https://cryptograss.live/merch/'), 'cryptograss.live/merch');
+  assert.equal(typed('https://cryptograss.live/'), 'cryptograss.live');
+  const out = writeReceipts({ site: 'https://cryptograss.live/merch/', count: '1', out: join(fresh(), 'run') });
+  assert.match(readFileSync(join(out, 'receipts.html'), 'utf8'), /type it at cryptograss\.live\/merch\./);
 });

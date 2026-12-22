@@ -34,7 +34,7 @@ Printed before the show. `src/receipt.js` is what a print build needs:
 To print them, on your own computer (never on a server, and never by an emergent):
 
     npm ci
-    npm run print -- --site https://cryptograss.live/ --count 40 --out ~/receipts
+    npm run print -- --site https://cryptograss.live/merch/ --count 40 --out ~/receipts
 
 Open `receipts.html`, print it on heavy letter paper, one side, at 100%, and
 delete it. `addresses.json` is the list for the table's page. Print nothing
