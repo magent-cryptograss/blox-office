@@ -64,7 +64,7 @@ const qr = `<div class="qr">${code(url)}</div>`;
 
 const page = (look) => `<!doctype html><html lang="en"><meta charset="utf-8"><title>Merch poster, ${look}</title><style>${css}.paper .bars{height:2.5in}</style>
 <body class="${look}">${mock ? '<div class="mock">Mock-up. The code opens the practice page, and nothing is for sale.</div>' : ''}
-<div class="top"><b>cryptograss</b><span>Justin Holmes' Immutable String Band<br>Dee's, Monday, February 1</span></div>
+<div class="top"><b>cryptograss</b><span>Justin Holmes' immutable strings<br>Dee's, Monday, February 1</span></div>
 <h1>One mandolin part.<br>One owner.</h1>
 <p class="lead">Harry Clark's mandolin on August is a chartifact. There's only one.</p>
 <div class="wave"><div class="who"><span>Harry steps out here</span></div><div class="bars">${bars}</div></div>
