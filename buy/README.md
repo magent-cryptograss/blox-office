@@ -42,3 +42,9 @@ until the site's name is settled: both QR codes carry it.
 `npm run test:print` checks the print build.
 
 In practice, `#paper` prints one on the screen.
+
+## The poster
+
+`npm run poster -- --url https://merch1.hunter.pickipedia.xyz/ --mock --out dist/poster` writes two
+designs, `paper.html` and `night.html`, 11 by 17 inches. Their QR code opens `--url`. `--mock`
+prints a line saying so; leave it off, and give `https://cryptograss.live/merch/`, for the real run.
