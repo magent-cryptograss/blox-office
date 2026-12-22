@@ -31,4 +31,14 @@ Printed before the show. `src/receipt.js` is what a print build needs:
   sells onto nothing that isn't on it, so a planted receipt is refused. The
   codes go on the paper and nowhere else.
 
+To print them, on your own computer (never on a server, and never by an emergent):
+
+    npm ci
+    npm run print -- --site https://cryptograss.live/ --count 40 --out ~/receipts
+
+Open `receipts.html`, print it on heavy letter paper, one side, at 100%, and
+delete it. `addresses.json` is the list for the table's page. Print nothing
+until the site's name is settled: both QR codes carry it.
+`npm run test:print` checks the print build.
+
 In practice, `#paper` prints one on the screen.
