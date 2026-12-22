@@ -85,11 +85,16 @@ async function state() {
     float: formatEther(await pub.getBalance({ address: table.address })) };
 }
 
-// Which token a receipt's address was sold, and whether it has been claimed.
+// The addresses on the receipts we printed. The real list comes from the print
+// build. Without it, anybody's own QR code could be slipped into the box.
+const printed = new Set();
+
+// Whether a receipt is one of ours, what it holds, and whether that has been claimed.
 async function receipt(address) {
+  const ours = printed.has(address.toLowerCase());
   const s = (await sales()).find((x) => x.args.to.toLowerCase() === address.toLowerCase());
-  if (!s) return { token: null };
-  return { token: Number(s.args.token), chart: Number(s.args.chart), claimed: !(await read('onReceipt', [s.args.token])) };
+  if (!s) return { ours, token: null };
+  return { ours, token: Number(s.args.token), chart: Number(s.args.chart), claimed: !(await read('onReceipt', [s.args.token])) };
 }
 
 const address = (a) => { if (!isAddress(a || '')) throw new Refused('that is not an address'); return a; };
@@ -100,11 +105,13 @@ const api = {
   'GET state': state,
   'GET receipt': (_, q) => receipt(address(q.get('address'))),
 
-  // The table's own wallet buys it, onto a receipt whose code only the
-  // table's phone knows.
+  // The table's own wallet buys it, onto a blank receipt out of the box.
   'POST hold': async ({ chart, receipt: to }) => {
+    const r = await receipt(address(to));
+    if (!r.ours) throw new Refused('that is not one of our receipts');
+    if (r.token !== null) throw new Refused('that receipt is already used');
     const c = await read('chartAt', [chartNo(chart)]);
-    await send(table, 'buyForReceipt', [BigInt(chart), address(to)], c.price);
+    await send(table, 'buyForReceipt', [BigInt(chart), to], c.price);
     return receipt(to);
   },
   'POST claim': async ({ token, to, signature }) => {
@@ -113,6 +120,10 @@ const api = {
     return { holder: await read('ownerOf', [BigInt(token)]) };
   },
   // Practice only.
+  'POST print': async ({ address: a }) => {
+    if (printed.size >= 5000) throw new Refused('the printer is out of paper');
+    printed.add(address(a).toLowerCase()); return { ok: true };
+  },
   'POST faucet': async ({ address: a }) => { await test.setBalance({ address: address(a), value: parseEther('1') }); return { ok: true }; },
   'POST reset': async () => { await test.revert({ id: clean }); clean = await test.snapshot(); return state(); },
 };

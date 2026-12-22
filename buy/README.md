@@ -15,7 +15,20 @@ No real money. The prices and percents are made up.
     PORT=15230 ANVIL=anvil node dist/server.mjs
     URL=http://localhost:15230/ node test/practice.mjs
 
-A cash sale goes in this order: the table's wallet buys the chartifact onto a
-receipt, then the person at the table takes the money, then the fan gets the
-code. There is one of each, so the other order can take money for something
-that has just been sold.
+A cash sale goes in this order: scan the outside of a blank paper receipt, the
+table's wallet buys the chartifact onto it, the person at the table takes the
+money, and the fan gets the paper with its sticker still on. There is one of
+each, so any other order can take money for something that has just been sold.
+
+## Paper receipts
+
+Printed before the show. `src/receipt.js` is what a print build needs:
+
+- **Inside, under a sticker:** `newCode()`, printed as text, and `inside(site, code)` as a QR code.
+- **Outside:** `outside(site, accountOf(code).address)` as a QR code, and `ending(address)` as text,
+  so a person can tell one receipt from another.
+- **For the table's page:** the list of addresses, which is no secret. The table
+  sells onto nothing that isn't on it, so a planted receipt is refused. The
+  codes go on the paper and nowhere else.
+
+In practice, `#paper` prints one on the screen.

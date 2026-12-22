@@ -38,6 +38,10 @@ input{width:100%;min-height:50px;font-family:inherit;font-size:17px;padding:10px
 .btn[disabled]{opacity:.55;cursor:default}
 .qr{background:#fff;padding:12px;border-radius:8px;display:inline-block;margin:10px auto;line-height:0}.qr svg{width:208px;height:208px}
 .addr{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px;overflow-wrap:anywhere}
+.away{position:absolute;opacity:0;width:1px;height:1px;min-height:0;padding:0;border:0}
+label.btn:has(+.away:focus-visible){outline:3px solid var(--gold);outline-offset:2px}
+video{width:100%;aspect-ratio:1;object-fit:cover;background:#000;border-radius:12px;margin:12px 0}
+summary{cursor:pointer;font-weight:700;padding:8px}
 </style>
 </head>
 <body>

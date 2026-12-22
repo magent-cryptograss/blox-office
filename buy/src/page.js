@@ -3,7 +3,8 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { foundry } from 'viem/chains';
 import qrcode from 'qrcode-generator';
 import artifact from './chartifacts.json';
-import { newCode, pretty, isCode, accountOf, signClaim } from './receipt.js';
+import jsQR from 'jsqr';
+import { newCode, pretty, isCode, accountOf, signClaim, outside, inside, scanned, ending } from './receipt.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -17,7 +18,9 @@ async function ask(what, body) {
   return j;
 }
 const state = () => ask('state');
-const lookUp = (code) => ask('receipt?address=' + accountOf(code).address);
+const lookUp = (address) => ask('receipt?address=' + address);
+const site = () => location.href.split('#')[0];
+const asked = (name) => new URLSearchParams(location.hash.split('?')[1]).get(name) || '';
 
 const title = (c) => `${c.picker}'s mandolin on ${c.song}`;
 const price = (c) => (c.gone ? '<span class="gone">gone</span>' : `<span class="price">${c.eth} practice ETH</span>`);
@@ -29,24 +32,27 @@ function practiceWallet() {
   return privateKeyToAccount(k);
 }
 
-// The table's phone. A code is written down here before anything is bought
-// with it, so a dead battery in the middle of a sale never loses one.
+// What the table's phone remembers: which receipts it has bought onto, by the
+// address on the outside. No code is ever here, so a lost phone gives nobody a
+// chartifact. One is written down before the buying starts, so a dead battery in
+// the middle of a sale doesn't leave us guessing.
 //   sending: asked for, not yet known to be ours
-//   held:    ours, and nobody has paid for it
-//   paid:    paid for; the fan is being shown the code
+//   held:    the receipt has the chartifact, and nobody has paid for it
+//   paid:    paid for; the paper is being handed over
 const drawer = {
-  all: () => JSON.parse(localStorage.getItem('drawer') || '[]'),
-  put(slip) { localStorage.setItem('drawer', JSON.stringify([...this.all().filter((s) => s.code !== slip.code), slip])); },
-  drop(code) { localStorage.setItem('drawer', JSON.stringify(this.all().filter((s) => s.code !== code))); },
+  all: () => JSON.parse(localStorage.getItem('table') || '[]'),
+  put(slip) { localStorage.setItem('table', JSON.stringify([...this.all().filter((s) => s.receipt !== slip.receipt), slip])); },
+  drop(receipt) { localStorage.setItem('table', JSON.stringify(this.all().filter((s) => s.receipt !== receipt))); },
   async check() {
     for (const s of this.all()) {
-      const r = await lookUp(s.code);
+      const r = await lookUp(s.receipt);
       if (r.token !== null && s.at === 'sending' && !r.claimed) this.put({ ...s, at: 'held' });
       // One still being sent is kept: it may yet land.
-      else if (r.claimed || (r.token === null && s.at !== 'sending')) this.drop(s.code);
+      else if (r.claimed || (r.token === null && s.at !== 'sending')) this.drop(s.receipt);
     }
   },
 };
+localStorage.removeItem('drawer'); // the first version kept codes here
 
 const views = {
   async ''() {
@@ -106,7 +112,7 @@ const views = {
       ${back('pay', 'How to pay')}
       <h1>Show this to whoever's running the table</h1>
       <div class="box"><h3>${esc(title(c))}</h3><p>Chartifact, one of one</p>${price(c)}</div>
-      <p class="soft">They'll hold it for you first, then take your cash or card, then give you a receipt.</p>
+      <p class="soft">They'll hold it for you first, then take your cash or card, then give you a paper receipt.</p>
       <a class="btn alt" href="#till">Practice: now be the table</a>` };
   },
 
@@ -116,46 +122,111 @@ const views = {
     const { charts: [c], float } = await state();
     const slip = drawer.all().find((s) => s.at !== 'sending');
     const top = `${back('', 'Merch table')}<h1>The table's screen</h1>`;
-    if (slip && slip.at === 'paid') return receiptFor(top, c, slip);
+    if (slip && slip.at === 'paid') return { html: `${top}
+      <div class="go"><h2>Give them receipt ${ending(slip.receipt)}.</h2><p>${esc(title(c))} is on it.</p></div>
+      <p>Tell them: the code is under the sticker. Whoever has it can claim the chartifact, so <b>keep it like cash</b>. If it's lost, it's gone.</p>
+      <button class="btn" id="theirs">They've got it</button>`,
+      ready() { $('theirs').onclick = () => { drawer.drop(slip.receipt); location.hash = ''; }; } };
     if (slip) return { html: `${top}
       <div class="go"><h2>It's held. Take their money now.</h2><p>${esc(title(c))}<br>${c.eth} practice ETH, or the same in cash</p></div>
+      <p>It's on receipt <b>${ending(slip.receipt)}</b>. Keep hold of the paper until they've paid.</p>
       <button class="btn" id="paid">They paid</button>
       <button class="btn alt" id="nope">They changed their mind</button>
-      ${slip.passed ? '<p class="soft">Nobody has paid for this one. It stays held on this phone, ready for the next person who wants it.</p>' : ''}`,
+      ${slip.passed ? `<p class="soft">Nobody has paid for this one. Put receipt ${ending(slip.receipt)} back in the box, sticker still on, for the next person who wants it.</p>` : ''}`,
       ready() {
         $('paid').onclick = () => { drawer.put({ ...slip, at: 'paid' }); draw(); };
         $('nope').onclick = () => { drawer.put({ ...slip, passed: true }); draw(); };
       } };
-    if (c.gone) return { html: `${top}${sorry(c)}` };
-    return { html: `${top}
-      <div class="box"><div class="row"><h3>${esc(title(c))}</h3>${price(c)}</div><p>One of one</p></div>
+    if (c.gone) return { html: `${top}${sorry(c)}<a class="btn alt" href="#scan">Check a receipt from the box</a>` };
+
+    const box = `<div class="box"><div class="row"><h3>${esc(title(c))}</h3>${price(c)}</div><p>One of one</p></div>`;
+    const wallet = `<p class="small soft">This phone's wallet has ${esc(float)} practice ETH left for tonight.</p>`;
+    const paper = scanned(asked('receipt'));
+    if (!paper) return { html: `${top}${box}
       <p><b>Hold it before you take any money.</b> Somebody else could be buying it on their phone right now.</p>
-      <button class="btn" id="hold">Hold it for them</button>
-      <div id="said" role="alert"></div>
-      <p class="small soft">This phone's wallet has ${esc(float)} practice ETH left for tonight.</p>`,
+      <a class="btn" href="#scan">Scan a blank receipt</a>
+      <p class="small soft"><a href="#paper">Practice: print a receipt first</a></p>${wallet}` };
+    const r = await lookUp(paper);
+    if (!r.ours || r.token !== null) return { html: `${top}${notThisOne(r)}<a class="btn" href="#scan">Scan another</a>` };
+    return { html: `${top}${box}
+      <p>Receipt <b>${ending(paper)}</b> is blank.</p>
+      <button class="btn" id="hold">Hold it on this receipt</button>
+      <div id="said" role="alert"></div>${wallet}`,
       ready() {
         $('hold').onclick = async () => {
           busy($('hold'), 'Holding it...');
-          const s = { code: newCode(), chart: c.id, at: 'sending' };
+          const s = { receipt: paper, chart: c.id, at: 'sending' };
           drawer.put(s);
           try {
-            await ask('hold', { chart: c.id, receipt: accountOf(s.code).address });
+            await ask('hold', { chart: c.id, receipt: paper });
             drawer.put({ ...s, at: 'held' });
             draw();
           } catch (e) {
             // Refused by the contract, or lost on the way: the chain says which.
             try { await drawer.check(); } catch { /* still written down; looked up next time */ }
-            if (drawer.all().some((x) => x.code === s.code && x.at === 'held')) return draw();
+            if (drawer.all().some((x) => x.receipt === paper && x.at === 'held')) return draw();
             $('said').innerHTML = e.message === 'sold out' ? sorry(c)
               : `<div class="stop"><h2>Don't take any money.</h2><p>It isn't held: ${esc(e.message)}.</p></div>`;
-            if (e.message === 'sold out') { drawer.drop(s.code); $('hold').remove(); } else free($('hold'), 'Try again');
+            if (e.message === 'sold out') { drawer.drop(paper); $('hold').remove(); } else free($('hold'), 'Try again');
           }
         };
       } };
   },
 
+  // The camera, or a photo where the camera is refused.
+  async scan() {
+    return { html: `
+      ${back('till', "The table's screen")}
+      <h1>Scan the outside of the receipt</h1>
+      <video id="eye" playsinline muted></video>
+      <p class="err" id="err" role="alert"></p>
+      <label class="btn alt" for="photo">Take a photo instead</label><input id="photo" class="away" type="file" accept="image/*" capture="environment">`,
+      ready() { look(); } };
+  },
+
+  // Just scanned at the table: a blank one is for selling onto, and any other
+  // says what it holds.
+  async found() {
+    const a = scanned(asked('for'));
+    const r = a && await lookUp(a);
+    location.replace(`#${r && r.ours && r.token === null ? 'till?receipt=' : 'receipt?for='}${a || ''}`);
+    return { html: '' };
+  },
+
+  // Where a receipt's outside leads. A fan can check theirs without opening it.
+  async receipt() {
+    const a = scanned(asked('for'));
+    if (!a) return { html: `${back('', 'Merch table')}<h1>That isn't a receipt</h1><p>Check the link, or scan it again.</p>` };
+    const [{ charts }, r] = await Promise.all([state(), lookUp(a)]);
+    const what = !r.ours ? '<div class="stop"><h2>This isn\'t one of our receipts.</h2></div>'
+      : r.token === null ? '<p>It\'s blank. There\'s nothing on it.</p>'
+      : r.claimed ? `<p>${esc(title(charts[r.chart]))} was on this one, and it has been claimed.</p>`
+      : `<div class="go"><h2>${esc(title(charts[r.chart]))} is on this receipt.</h2><p>Nobody has claimed it yet. The code is under the sticker.</p></div><a class="btn" href="#claim">Claim it</a>`;
+    return { html: `${back('', 'Merch table')}<h1>Receipt ${ending(a)}</h1>${what}
+      ${r.ours && r.token === null ? `<a class="btn alt" href="#till?receipt=${a}">I'm running the table: sell onto this one</a>` : ''}` };
+  },
+
+  // Practice only: stands in for the print build.
+  async paper() {
+    let code = sessionStorage.getItem('practice-paper');
+    if (!code) sessionStorage.setItem('practice-paper', (code = newCode()));
+    const a = accountOf(code).address;
+    await ask('print', { address: a });
+    return { html: `
+      ${back('till', "The table's screen")}
+      <h1>A practice receipt</h1>
+      <p class="soft">On the night these are paper, printed beforehand. The table never opens one.</p>
+      <div class="receipt"><b>Outside</b><br>${qr(outside(site(), a), 'the outside of the receipt')}
+        <span class="code">${ending(a)}</span><span class="small">The code inside is worth what's on this receipt. Keep it like cash: if it's lost, it's gone.</span></div>
+      <a class="btn" href="#till?receipt=${a}">Only one phone? Use it at the table</a>
+      <details class="receipt"><summary>Inside: peel the sticker</summary>${qr(inside(site(), code), 'the claim link')}
+        <span class="code">${pretty(code)}</span><a href="#claim?code=${pretty(code)}">Claim it as the fan</a></details>
+      <button class="btn alt" id="fresh">Print another</button>`,
+      ready() { $('fresh').onclick = () => { sessionStorage.removeItem('practice-paper'); draw(); }; } };
+  },
+
   async claim() {
-    const given = new URLSearchParams(location.hash.split('?')[1]).get('code') || '';
+    const given = asked('code');
     return { html: `
       ${back('', 'Merch table')}
       <h1>Claim with your receipt</h1>
@@ -177,7 +248,7 @@ const views = {
           if (!isAddress(to)) return err('That needs to be an address, starting 0x.');
           busy($('go'), 'Claiming...');
           try {
-            const [s, r] = await Promise.all([state(), lookUp(code)]);
+            const [s, r] = await Promise.all([state(), lookUp(accountOf(code).address)]);
             if (r.token === null) throw new Error("That code isn't on any receipt from this table. Check each letter.");
             if (r.claimed) throw new Error('That receipt has already been claimed.');
             const signature = await signClaim(accountOf(code), { contract: s.contract, chainId: s.chainId, token: r.token, to });
@@ -242,17 +313,49 @@ const views = {
 
 const sorry = (c) => `<div class="stop"><h2>It's gone. Don't take any money.</h2><p>Somebody already has ${esc(title(c))}, and there's only one.</p></div>`;
 
-function receiptFor(top, c, slip) {
-  // The code rides after the #, which a browser never sends to any server.
-  const link = `${location.href.split('#')[0]}#claim?code=${slip.code}`;
-  const qr = qrcode(0, 'M'); qr.addData(link); qr.make();
-  return { html: `${top}
-    <div class="receipt"><b>${esc(title(c))}</b><br><span class="qr" role="img" aria-label="QR code with the claim link">${qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true })}</span>
-      <span class="code">${pretty(slip.code)}</span><span class="small">Whoever has this code can claim it. Don't post a picture of it.</span></div>
-    <p>Have them scan it, or take a picture. There's no deadline to claim.</p>
-    <a class="btn alt" href="#claim?code=${slip.code}">Practice: claim it as the fan</a>
-    <button class="btn" id="theirs">They've got it. Forget it here.</button>`,
-    ready() { $('theirs').onclick = () => { drawer.drop(slip.code); location.hash = ''; }; } };
+const notThisOne = (r) => `<div class="stop"><h2>Not that receipt.</h2><p>${!r.ours ? "It isn't one of ours. Take it out of the box, and don't sell onto it."
+  : r.claimed ? 'What was on it has been claimed. Throw it away.' : 'Something is already on it. If it came from the box, somebody backed out: sell that one, on this same receipt.'}</p></div>`;
+
+function qr(text, says) {
+  const q = qrcode(0, 'M'); q.addData(text); q.make();
+  return `<span class="qr" role="img" aria-label="QR code: ${says}">${q.createSvgTag({ cellSize: 4, margin: 0, scalable: true })}</span>`;
+}
+
+// Read QR codes until one is a receipt's outside, or the screen changes.
+async function look() {
+  const eye = $('eye'), err = $('err'), canvas = document.createElement('canvas');
+  const here = () => $('eye') === eye;
+  const read = (source, w, h) => {
+    const k = Math.min(1, 900 / Math.max(w, h));
+    canvas.width = Math.round(w * k); canvas.height = Math.round(h * k);
+    const g = canvas.getContext('2d', { willReadFrequently: true });
+    g.drawImage(source, 0, 0, canvas.width, canvas.height);
+    const got = jsQR(g.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height);
+    if (!got || !got.data) return false;
+    const a = scanned(got.data);
+    if (a) location.hash = 'found?for=' + a;
+    else err.textContent = /#claim\?/.test(got.data) ? "That's the inside of a receipt. Only the fan opens that. Scan the outside." : "That isn't a receipt's code.";
+    return !!a;
+  };
+  $('photo').onchange = async (e) => {
+    try {
+      const b = await createImageBitmap(e.target.files[0]);
+      err.textContent = '';
+      if (!read(b, b.width, b.height) && !err.textContent) err.textContent = "Couldn't find a code in that photo. Get closer, and keep it flat.";
+    } catch { err.textContent = "Couldn't read that photo."; }
+  };
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }); }
+  catch { if (here()) { eye.remove(); err.textContent = "This phone won't let the page use its camera. Take a photo instead."; } return; }
+  const stop = () => stream.getTracks().forEach((t) => t.stop());
+  if (!here()) return stop();
+  eye.srcObject = stream;
+  try { await eye.play(); } catch { /* it plays when it can */ }
+  const again = () => {
+    if (!here() || (eye.videoWidth && read(eye, eye.videoWidth, eye.videoHeight))) return stop();
+    setTimeout(again, 150);
+  };
+  again();
 }
 
 function busy(b, t) { b.disabled = true; b.textContent = t; }
@@ -269,6 +372,6 @@ async function draw(first) {
   if (v.ready) v.ready();
   if (first !== true) { scrollTo(0, 0); $('view').focus({ preventScroll: true }); }
 }
-$('reset').onclick = async () => { await ask('reset', {}); localStorage.removeItem('drawer'); if (location.hash) location.hash = ''; else draw(); };
+$('reset').onclick = async () => { await ask('reset', {}); localStorage.removeItem('table'); if (location.hash) location.hash = ''; else draw(); };
 addEventListener('hashchange', () => draw());
 draw(true);

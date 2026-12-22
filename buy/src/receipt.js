@@ -1,8 +1,9 @@
-// A receipt's code, and what a browser makes of it. The code is 128 random
-// bits, written in letters and numbers nobody mixes up (no I, L, O or U). It
-// never leaves the phone it is on: the browser turns it into a key, and only
-// that key's address, or a signature by it, is ever sent.
-import { keccak256, toBytes, encodeAbiParameters } from 'viem';
+// A paper receipt, printed before the show. Inside, folded under a sticker, is
+// its code: 128 random bits, in letters and numbers nobody mixes up (no I, L, O
+// or U). Outside is the address of the key a browser makes from that code. The
+// table scans the outside and buys to it. Only the fan ever opens the inside,
+// and the code never leaves their phone: only a signature by its key does.
+import { keccak256, toBytes, encodeAbiParameters, getAddress, isAddress } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 
 const LETTERS = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
@@ -41,3 +42,17 @@ export function signClaim(account, { contract, chainId, token, to }) {
     [contract, BigInt(chainId), BigInt(token), to]));
   return account.signMessage({ message: { raw: said } });
 }
+
+// What the two QR codes say. The outside one is a link, so a fan who scans it
+// is shown what the receipt holds, and no wallet offers to send money there.
+export const outside = (site, address) => `${site}#receipt?for=${getAddress(address)}`;
+export const inside = (site, code) => `${site}#claim?code=${pretty(code)}`;
+
+// The address in a scanned outside, whatever site it was printed for, or null.
+export function scanned(text) {
+  const m = /(?:^|#receipt\?for=)(0x[0-9a-fA-F]{40})$/.exec(text.trim());
+  return m && isAddress(m[1]) ? getAddress(m[1]) : null;
+}
+
+// How a person tells one receipt from another: print this on the outside too.
+export const ending = (address) => getAddress(address).slice(-6);
