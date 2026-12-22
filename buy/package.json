@@ -1,0 +1,15 @@
+{
+  "name": "merch-buy-practice",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/page.js --bundle --minify --format=iife --outfile=dist/page.js && esbuild src/server.js --bundle --platform=node --format=esm --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\" --outfile=dist/server.mjs && cp src/index.html dist/"
+  },
+  "dependencies": {
+    "qrcode-generator": "^2.0.4",
+    "viem": "^2.58.15"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}
