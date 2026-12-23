@@ -10,10 +10,10 @@ import { WAVE, FROM, TO, at } from './src/wave.js';
 const { values: { url, out, mock } } = parseArgs({ options: { url: { type: 'string' }, out: { type: 'string' }, mock: { type: 'boolean' } } });
 if (!url || !out || new URL(url).protocol !== 'https:') throw new Error('--url (https) and --out are both needed');
 
-// The same four questions the buy page answers, cut to what reads from a barstool.
+// Four of the buy page's questions, cut to what reads from a barstool.
 const ASKED = [
+  ["What's a chartifact?", "One picker's part on one recording, made into something one person can own."],
   ['Do I need a crypto wallet?', "No. Pay cash or card at the merch table and you get a paper receipt. Claim it whenever you like."],
-  ['What if I lose the receipt?', "It's like cash. Whoever has the code has the chartifact, so hang on to it."],
   ['Do I own the music?', "No. The music is Creative Commons, free for anyone to share. You own the one chartifact of Harry's part."],
   ["Who's selling this?", 'Justin Holmes, whose tune it is. Justin is playing tonight, so come and ask.'],
 ];

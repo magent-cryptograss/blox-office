@@ -101,6 +101,7 @@ const views = {
       <ul class="shares">${shares.map(([who, n]) => `<li><span>${esc(who)}</span><b>${n}%</b></li>`).join('')}</ul>
       <p class="soft small">Split the moment you buy. These percents are made up for practice.</p>
       <h2>Good to know</h2>
+      <details><summary>What's a chartifact?</summary><p>One picker's part on one recording, made into something one person can own. This one is Harry's mandolin on August.</p></details>
       <details><summary>Do I need a crypto wallet?</summary><p>No. Pay cash or card at the table and you get a paper receipt. Claim it whenever you like. There's no deadline.</p></details>
       <details><summary>What if I lose the receipt?</summary><p>It's like cash: whoever has the code has the chartifact, and we can't make you another.</p></details>
       <details><summary>Do I own the music?</summary><p>No. Justin's music is Creative Commons, so anyone can listen and share. You own the one chartifact of Harry's part.</p></details>
